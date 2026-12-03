@@ -17,8 +17,8 @@ resource this bootstrap creates and are the canonical reference for the
 - [Verify the apply](#verify-the-apply)
 - [Reference](#reference) — what it creates, where it fits, security model
 - [Appendix A — Manual AWS CLI walkthrough (reference only)](#appendix-a--manual-aws-cli-walkthrough-reference-only)
-- [Appendix B — AxelSpire CI role (informational)](#appendix-b--axelspire-ci-role-informational)
-- [Appendix C — AxelSpire CI CMK (informational)](#appendix-c--axelspire-ci-cmk-informational)
+- [Appendix C — AxelSpire CI role (informational)](#appendix-c--axelspire-ci-role-informational)
+- [Appendix D — AxelSpire CI CMK (informational)](#appendix-d--axelspire-ci-cmk-informational)
 
 ---
 
@@ -67,12 +67,16 @@ module — see [Security model](#security-model) and
 > its principal. IAM validates that this role exists at
 > `CreateRole` time and rejects the trust policy with
 > `MalformedPolicyDocument: Invalid principal in policy` if it does
-> not. **AxelSpire must have provisioned `GitHubActions-CustomerDeploy`
-> in account `033113129683` before any customer bootstrap can run.**
-> This is a one-time AxelSpire-side setup, not per-customer. The
-> exact console steps AxelSpire follows are documented in
-> [Appendix C](#appendix-c--axelspire-ci-role-informational) so
-> customers can audit what trusts what. Override the role name with
+> not. **AxelSpire must provision and update
+> `GitHubActions-CustomerDeploy` by hand in account `033113129683`
+> before any customer bootstrap can run.** This is a one-time
+> AxelSpire-side setup, not per-customer; `customer-org-setup.sh`,
+> `single-account-setup.sh`, and Terraform do not create or modify it.
+> The exact setup, Phase 1 environment-scoped OIDC trust policy, and
+> verification steps AxelSpire follows are in
+> [Appendix C](#appendix-c--axelspire-ci-role-informational) and
+> [`3am-deployments/docs/OIDC-IAM-ISOLATION.md`](https://github.com/Axelspire/3am-deployments/blob/main/docs/OIDC-IAM-ISOLATION.md)
+> so customers can audit what trusts what. Override the role name with
 > `--axelspire-ci-role-name` if AxelSpire has renamed it; override
 > the account with `--axelspire-ci-account-id` for non-production
 > AxelSpire environments. See
@@ -1078,17 +1082,24 @@ jq -n \
 
 ## Appendix C — AxelSpire CI role (informational)
 
-This appendix documents the one-time, AxelSpire-side console
-walkthrough used to provision `GitHubActions-CustomerDeploy` in the
-AxelSpire CI account (`033113129683`). It is **not** something
-customers run — it is published here so customers can audit which
-GitHub workflow / branch / repository is trusted to assume into
-their `ThreeAM-Deployment` role.
+This appendix documents the manual AxelSpire-side setup used to
+provision and update `GitHubActions-CustomerDeploy` in the AxelSpire CI
+account (`033113129683`). It is **not** something customers run —
+`customer-org-setup.sh` and `single-account-setup.sh` run only in
+customer accounts and never create or modify `GitHubActions-CustomerDeploy`
+(and no Terraform in `3am-deployments` manages it). It is published here
+so customers can audit which GitHub environments and workflows are
+trusted to assume their `ThreeAM-Deployment` role.
 
-If `GitHubActions-CustomerDeploy` already exists, skip this
-appendix. To check:
+For the live OIDC isolation runbook and trust-policy generator, see
+[`3am-deployments/docs/OIDC-IAM-ISOLATION.md`](https://github.com/Axelspire/3am-deployments/blob/main/docs/OIDC-IAM-ISOLATION.md)
+and [`_scripts/oidc-trust-policy.sh`](https://github.com/Axelspire/3am-deployments/blob/main/_scripts/oidc-trust-policy.sh).
 
-```sh
+If `GitHubActions-CustomerDeploy` already exists, skip Steps 1–2 and
+update the trust policy in Step 3 using CI-account admin / break-glass
+SSO (`iam:GetRole` and `iam:UpdateAssumeRolePolicy`). To check:
+
+```bash
 aws iam get-role --role-name GitHubActions-CustomerDeploy \
   --query 'Role.Arn' --output text
 ```
@@ -1099,7 +1110,7 @@ The role is federated by GitHub Actions, so the GitHub OIDC provider
 must exist in the AxelSpire CI account before the role can be
 created. Skip this step if the provider is already present:
 
-```sh
+```bash
 aws iam list-open-id-connect-providers \
   --query "OpenIDConnectProviderList[?contains(Arn,'token.actions.githubusercontent.com')].Arn" \
   --output text
@@ -1124,51 +1135,125 @@ If empty:
 4. Audience: `sts.amazonaws.com`.
 5. GitHub organization: `Axelspire`.
 6. GitHub repository: `3am-deployments`.
-7. Leave GitHub branch empty (the `customer-deploy` workflow runs
-   on both PRs and pushes to `main`; the trust policy edit in
-   step 3 narrows this further).
+7. Leave GitHub branch empty — the Phase 1 trust policy in Step 3
+   restricts assumption to named GitHub Environments
+   (`customer-plan-*`, `customer-apply-*`, `customer-destroy-*`,
+   `lambda-migration-approve`) and `refs/heads/main` for scheduled/ops
+   workflows.
 8. **Next**. Do **not** attach any managed policies — they are
-   added inline in step 4. **Next**.
+   added inline in Step 4. **Next**.
 9. Role name: `GitHubActions-CustomerDeploy`.
-10. Description: `Assumed by Axelspire/3am-deployments customer-deploy workflow to chain into each customer's ThreeAM-Deployment role.`
+10. Description: `Assumed by Axelspire/3am-deployments workflows to chain into each customer's ThreeAM-Deployment role.`
 11. Tags: `Service=3am`, `ManagedBy=console`,
     `Repo=Axelspire/3am-deployments`.
 12. **Create role**.
 
-### Step 3 — Replace the trust policy
+### Step 3 — Apply the Phase 1 environment-scoped trust policy
 
 The console-generated trust policy allows any branch of the repo and
 omits `sts:TagSession`. The deploy chain in
 `3am-deployments/_common/provider.tftpl` sets session tags, so
-`TagSession` must be allowed. Replace the trust policy verbatim:
+`TagSession` must be allowed, and Phase 1 OIDC isolation restricts
+`token.actions.githubusercontent.com:sub` to named GitHub Environments
+(plus `refs/heads/main` via `--include-main-ops` while legacy
+scheduled/ops workflows still use this role).
 
-1. Open the new `GitHubActions-CustomerDeploy` role.
-2. **Trust relationships → Edit trust policy**.
-3. Replace the JSON with:
+Render the policy from `Axelspire/3am-deployments` and apply it by hand
+with CI-account admin / break-glass SSO credentials (`iam:GetRole` and
+`iam:UpdateAssumeRolePolicy`):
 
-   ```json
-   {
-     "Version": "2012-10-17",
-     "Statement": [{
-       "Sid": "AllowGitHubActions3amDeployments",
-       "Effect": "Allow",
-       "Principal": {
-         "Federated": "arn:aws:iam::033113129683:oidc-provider/token.actions.githubusercontent.com"
-       },
-       "Action": ["sts:AssumeRoleWithWebIdentity", "sts:TagSession"],
-       "Condition": {
-         "StringEquals": {
-           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
-         },
-         "StringLike": {
-           "token.actions.githubusercontent.com:sub": "repo:Axelspire/3am-deployments:*"
-         }
-       }
-     }]
-   }
-   ```
+```bash
+export AWS_PROFILE=axelspire-ci-admin   # account 033113129683
+export AXELSPIRE_CI_ACCOUNT_ID=033113129683
+ROLE=GitHubActions-CustomerDeploy
 
-4. **Update policy**.
+# 1. Back up current trust (rollback artifact)
+aws iam get-role --role-name "$ROLE" --query 'Role.AssumeRolePolicyDocument' \
+  > "customer-deploy-trust-before-$(date +%Y%m%d%H%M).json"
+
+# 2. Render and review the Phase 1 trust policy
+./_scripts/oidc-trust-policy.sh --phase 1 --ci-account-id "$AXELSPIRE_CI_ACCOUNT_ID" \
+  --include-main-ops | jq '.trust_policy' > /tmp/customer-deploy-trust-phase1.json
+
+# 3. Apply
+aws iam update-assume-role-policy --role-name "$ROLE" \
+  --policy-document file:///tmp/customer-deploy-trust-phase1.json
+
+# 4. Confirm live trust policy
+aws iam get-role --role-name "$ROLE" --query 'Role.AssumeRolePolicyDocument'
+```
+
+The rendered Phase 1 trust policy is:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "GitHubActionsOIDC",
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::033113129683:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": [
+        "sts:AssumeRoleWithWebIdentity",
+        "sts:TagSession"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+        },
+        "StringLike": {
+          "token.actions.githubusercontent.com:sub": [
+            "repo:Axelspire/3am-deployments:environment:customer-apply-*",
+            "repo:Axelspire/3am-deployments:environment:customer-plan-*",
+            "repo:Axelspire/3am-deployments:environment:customer-destroy-*",
+            "repo:Axelspire/3am-deployments:environment:lambda-migration-approve",
+            "repo:Axelspire/3am-deployments:ref:refs/heads/main"
+          ]
+        }
+      }
+    }
+  ]
+}
+```
+
+Or in the AWS console: open `GitHubActions-CustomerDeploy` → **Trust
+relationships → Edit trust policy**, paste the JSON above, and click
+**Update policy**.
+
+**Verify trust isolation (canary only):**
+
+```bash
+# Allowed: plan runs inside environment customer-plan-<id>-<region>
+gh workflow run customer-deploy.yml --ref main -f customer_id=3am-demo -f region=eu-west-1 -f action=plan
+gh run watch   # plan (3am-demo, eu-west-1, canary) must pass "Configure AWS credentials"
+# Allowed: scheduled/ops workflow on main (e.g. usage-report.yml --ref main)
+# Denied: dispatch the same workflow from a non-main branch without an environment;
+#   expect "Not authorized to perform sts:AssumeRoleWithWebIdentity".
+```
+
+**Rollback:** re-apply the backup from step 1:
+
+```bash
+aws iam update-assume-role-policy --role-name "$ROLE" \
+  --policy-document file://customer-deploy-trust-before-<timestamp>.json
+```
+
+> **Fleet rings, deploy gates, and Phase 2 split (PR 5b).** In
+> `3am-deployments`, every customer belongs to a `deployment.ring`
+> (`canary`, `early`, or `general`): pushes to `main` touching
+> `_stacks/**` or `_modules/**` fan out to `canary` only, promotion
+> across rings uses `promote-ring.yml`, and `early`/`general` applies
+> pass `approval-gate` (`license.deployment_mode`: `anytime`,
+> `change_window`, or `external_change_mgmt`). Before onboarding the
+> first paying `general` customer, AxelSpire executes PR 5b (`_scripts/oidc-trust-policy.sh --phase 2`)
+> to split this role into `GitHubActions-CustomerDeploy-Canary` and
+> `GitHubActions-CustomerDeploy-Prod` with explicit per-ring customer
+> account ARNs. See
+> [`3am-deployments/docs/ARCHITECTURE.md`](https://github.com/Axelspire/3am-deployments/blob/main/docs/ARCHITECTURE.md)
+> and
+> [`3am-deployments/docs/OIDC-IAM-ISOLATION.md`](https://github.com/Axelspire/3am-deployments/blob/main/docs/OIDC-IAM-ISOLATION.md).
 
 ### Step 4 — Attach the inline permissions policy
 
@@ -1312,15 +1397,21 @@ omits `sts:TagSession`. The deploy chain in
 
 ### Step 5 — Verify
 
-```sh
+```bash
 aws iam get-role --role-name GitHubActions-CustomerDeploy \
   --query 'Role.Arn' --output text
+aws iam get-role --role-name GitHubActions-CustomerDeploy \
+  --query 'Role.AssumeRolePolicyDocument'
 aws iam list-role-policies --role-name GitHubActions-CustomerDeploy
 ```
 
-Expect `arn:aws:iam::033113129683:role/GitHubActions-CustomerDeploy`
-and `customer-deploy-permissions` in the inline policies list. To
-confirm all nine statement Sids are present:
+Expect `arn:aws:iam::033113129683:role/GitHubActions-CustomerDeploy`,
+the Phase 1 `GitHubActionsOIDC` statement in `AssumeRolePolicyDocument`
+(`sts:AssumeRoleWithWebIdentity` + `sts:TagSession` scoped to
+`environment:customer-{apply,plan,destroy}-*`,
+`environment:lambda-migration-approve`, and `ref:refs/heads/main`), and
+`customer-deploy-permissions` in the inline policies list. To confirm all
+inline statement Sids are present:
 
 ```sh
 aws iam get-role-policy \

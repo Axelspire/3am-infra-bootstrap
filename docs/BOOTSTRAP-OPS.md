@@ -534,6 +534,8 @@ For platform-side failures (PR scaffolding, `platform-deploy` apply,
 | `3am-deployments/docs/AWS-AUTH-MACOS.md` | Operator SSO / MFA setup on macOS |
 | `3am-deployments/customers/_template/INTAKE.md` | Intake-form template (per-customer audit record) |
 | `CI-ACCOUNT-SETUP.md` (workspace root) | One-time AxelSpire CI account inventory and setup |
+| [`3am-deployments/docs/OIDC-IAM-ISOLATION.md`](https://github.com/Axelspire/3am-deployments/blob/main/docs/OIDC-IAM-ISOLATION.md) | `GitHubActions-CustomerDeploy` Phase 1 trust policy, manual update runbook, and Phase 2 split |
+| [`3am-deployments/docs/ARCHITECTURE.md`](https://github.com/Axelspire/3am-deployments/blob/main/docs/ARCHITECTURE.md) | Fleet rings (`canary`/`early`/`general`) and `license.deployment_mode` deploy gates |
 
 ### 11.3 Output JSON schema
 
