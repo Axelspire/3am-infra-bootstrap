@@ -534,7 +534,9 @@ For platform-side failures (PR scaffolding, `platform-deploy` apply,
 | `3am-deployments/docs/AWS-AUTH-MACOS.md` | Operator SSO / MFA setup on macOS |
 | `3am-deployments/customers/_template/INTAKE.md` | Intake-form template (per-customer audit record) |
 | `CI-ACCOUNT-SETUP.md` (workspace root) | One-time AxelSpire CI account inventory and setup |
-| [`3am-deployments/docs/OIDC-IAM-ISOLATION.md`](https://github.com/Axelspire/3am-deployments/blob/main/docs/OIDC-IAM-ISOLATION.md) | `GitHubActions-CustomerDeploy` Phase 1 trust policy, manual update runbook, and Phase 2 split |
+| [`3am-deployments/docs/OIDC-IAM-ISOLATION.md`](https://github.com/Axelspire/3am-deployments/blob/main/docs/OIDC-IAM-ISOLATION.md) | `GitHubActions-CustomerDeploy` Phase 1 trust policy, manual update runbook, and Phase 2 split; related `GitHubActions-CiMaster` |
+| `3am-infra-bootstrap/README.md` Appendix E | Create/maintain `GitHubActions-CiMaster` for `3am-ci-master` (`AWS_CI_OIDC_ROLE_ARN`) |
+| [`3am-ci-master` README](https://github.com/Axelspire/3am-ci-master/blob/main/README.md#iam--oidc-githubactions-cimaster) | CiMaster trust, inline permissions, secret, `public_ca_library_writer_role_names` |
 | [`3am-deployments/docs/ARCHITECTURE.md`](https://github.com/Axelspire/3am-deployments/blob/main/docs/ARCHITECTURE.md) | Fleet rings (`canary`/`early`/`general`) and `license.deployment_mode` deploy gates |
 
 ### 11.3 Output JSON schema

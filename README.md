@@ -19,6 +19,7 @@ resource this bootstrap creates and are the canonical reference for the
 - [Appendix A — Manual AWS CLI walkthrough (reference only)](#appendix-a--manual-aws-cli-walkthrough-reference-only)
 - [Appendix C — AxelSpire CI role (informational)](#appendix-c--axelspire-ci-role-informational)
 - [Appendix D — AxelSpire CI CMK (informational)](#appendix-d--axelspire-ci-cmk-informational)
+- [Appendix E — GitHubActions-CiMaster (informational)](#appendix-e--githubactions-cimaster-informational)
 
 ---
 
@@ -1624,4 +1625,176 @@ aws kms schedule-key-deletion --region eu-west-1 \
 Once the pending window elapses on all keys, the material is
 destroyed and the customer's existing state objects become
 permanently unreadable — this is intentional and irreversible.
+
+## Appendix E — GitHubActions-CiMaster (informational)
+
+This appendix documents the AxelSpire-side IAM role used by
+`Axelspire/3am-ci-master` workflows (`xpki-seed-cert.yml`,
+`public-ca-library.yml`). It is **not** something customers run —
+`customer-org-setup.sh` / `single-account-setup.sh` never create or
+modify it, and no Terraform in `3am-deployments` manages the role
+itself (TF only attaches an S3 bucket policy when
+`public_ca_library_writer_role_names` lists the role name).
+
+Prefer this **dedicated** role. Do **not** widen
+`GitHubActions-PlatformDeploy` (AdministratorAccess) to trust
+`3am-ci-master`.
+
+| Field | Value |
+| --- | --- |
+| Role name | `GitHubActions-CiMaster` |
+| Account | `033113129683` |
+| ARN | `arn:aws:iam::033113129683:role/GitHubActions-CiMaster` |
+| Repo secret | `AWS_CI_OIDC_ROLE_ARN` on `Axelspire/3am-ci-master` = ARN above |
+| Used by | `public-ca-library.yml`, `xpki-seed-cert.yml` |
+
+Also see the twin runbook in the
+[`3am-ci-master` README](https://github.com/Axelspire/3am-ci-master/blob/main/README.md#iam--oidc-githubactions-cimaster)
+and [`docs/PUBLIC-CA-LIBRARY.md`](https://github.com/Axelspire/3am-ci-master/blob/main/docs/PUBLIC-CA-LIBRARY.md).
+
+### Prerequisites
+
+GitHub OIDC provider in the CI account (same as Appendix C Step 1):
+
+```bash
+aws iam list-open-id-connect-providers \
+  --query "OpenIDConnectProviderList[?contains(Arn,'token.actions.githubusercontent.com')].Arn" \
+  --output text
+```
+
+### Create the role (console)
+
+1. Sign in to CI account `033113129683` with `AdministratorAccess`.
+2. **IAM → Roles → Create role** → **Web identity**.
+3. Identity provider: `token.actions.githubusercontent.com`; Audience:
+   `sts.amazonaws.com`.
+4. GitHub organization: `Axelspire`; repository: `3am-ci-master`
+   (any branch / `*` — trust policy below uses
+   `repo:Axelspire/3am-ci-master:*`).
+5. Do **not** attach managed policies — inline policy in the next step.
+6. Role name: `GitHubActions-CiMaster`.
+7. Tags: `Service=3am`, `ManagedBy=console`, `Repo=Axelspire/3am-ci-master`.
+8. **Create role**, then replace the console-generated trust policy
+   with the JSON below (console omits `sts:TagSession` and may use a
+   narrower `sub`).
+
+### Trust policy
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "AllowGitHubActions3amCiMaster",
+    "Effect": "Allow",
+    "Principal": {
+      "Federated": "arn:aws:iam::033113129683:oidc-provider/token.actions.githubusercontent.com"
+    },
+    "Action": ["sts:AssumeRoleWithWebIdentity", "sts:TagSession"],
+    "Condition": {
+      "StringEquals": {
+        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
+      },
+      "StringLike": {
+        "token.actions.githubusercontent.com:sub": "repo:Axelspire/3am-ci-master:*"
+      }
+    }
+  }]
+}
+```
+
+```bash
+export AWS_PROFILE=axelspire-ci-admin   # account 033113129683
+ROLE=GitHubActions-CiMaster
+aws iam update-assume-role-policy --role-name "$ROLE" \
+  --policy-document file://cimaster-trust.json
+```
+
+### Inline permissions
+
+Note `ForAnyValue:StringLike` on `kms:ResourceAliases` (required for
+alias-scoped KMS on `alias/3am-xpki-auth/*`):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PublicCaLibraryList",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+      "Resource": "arn:aws:s3:::3am-ci-artifacts-033113129683"
+    },
+    {
+      "Sid": "PublicCaLibraryReadWrite",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:PutObject",
+        "s3:PutObjectTagging",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": "arn:aws:s3:::3am-ci-artifacts-033113129683/public-ca-library/*"
+    },
+    {
+      "Sid": "XpkiAuthKms",
+      "Effect": "Allow",
+      "Action": [
+        "kms:Sign",
+        "kms:Verify",
+        "kms:GetPublicKey",
+        "kms:DescribeKey",
+        "kms:UpdateAlias"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringLike": {
+          "kms:ResourceAliases": ["alias/3am-xpki-auth/*"]
+        }
+      }
+    },
+    {
+      "Sid": "AssumeCustomerDeploymentRole",
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": "arn:aws:iam::*:role/ThreeAM-Deployment"
+    }
+  ]
+}
+```
+
+```bash
+aws iam put-role-policy \
+  --role-name GitHubActions-CiMaster \
+  --policy-name cimaster-permissions \
+  --policy-document file://cimaster-permissions.json
+```
+
+### After the role exists
+
+1. Set `AWS_CI_OIDC_ROLE_ARN` =
+   `arn:aws:iam::033113129683:role/GitHubActions-CiMaster` on
+   `Axelspire/3am-ci-master`.
+2. In `3am-deployments` set
+   `public_ca_library_writer_role_names = ["GitHubActions-CiMaster"]`
+   in `platform/ci/account.hcl`, then apply
+   `platform/ci/eu-west-1/ci-artifacts` (TF attaches the matching S3
+   bucket policy for `public-ca-library/*`).
+3. Verify:
+
+```bash
+aws iam get-role --role-name GitHubActions-CiMaster \
+  --query 'Role.Arn' --output text
+# → arn:aws:iam::033113129683:role/GitHubActions-CiMaster
+
+aws iam get-role --role-name GitHubActions-CiMaster \
+  --query 'Role.AssumeRolePolicyDocument'
+aws iam list-role-policies --role-name GitHubActions-CiMaster
+```
+
+```bash
+gh workflow run public-ca-library.yml -R Axelspire/3am-ci-master
+# xpki-seed-cert.yml as needed for seed/rotate
+```
 
