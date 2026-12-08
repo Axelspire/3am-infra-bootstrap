@@ -167,6 +167,13 @@ Deny SCPs apply (effective allow-list is the intersection) — detach the
 legacy policy once every workload account has its own
 `3am-region-deny-<customer-id>`.
 
+For accounts onboarded before `0.2.41` (notably `3am-demo`), use
+[`_scripts/migrate-region-deny-scp.sh`](_scripts/migrate-region-deny-scp.sh)
+from Org management: `attach` the per-customer SCP first, `status` until
+the fleet checklist is green, then Dan-gated `detach-legacy` /
+`delete-legacy` for `p-0n0msfyr`. See
+[3am-deployments OPS-LEGACY-REGION-SCP-CUTOVER](https://github.com/Axelspire/3am-deployments/blob/main/docs/OPS-LEGACY-REGION-SCP-CUTOVER.md).
+
 Logs are written to `$HOME/3am-{org,single-account}-setup-<utc>.log`.
 `outputs-json` re-resolves every value from AWS by name, so it always
 reflects the live state and is safe to re-run from a fresh session —
