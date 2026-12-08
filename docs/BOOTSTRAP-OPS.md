@@ -180,7 +180,10 @@ Additional manual checks worth doing once:
   workload account) so two customers under the same OU no longer share
   one mutable allow-list. Still verify the Org does not keep a legacy
   shared `3am-region-deny` attached to the OU/root with a narrower
-  allow-list — overlapping Deny SCPs intersect.
+  allow-list — overlapping Deny SCPs intersect. Pre-`0.2.41` accounts
+  (e.g. `3am-demo`) need
+  `_scripts/migrate-region-deny-scp.sh attach` before any
+  `detach-legacy` of `p-0n0msfyr`.
 - **KMS alias collisions.** The script creates `alias/3am-customer-cmk`
   inside the child / target account. If the customer already has
   something with that alias, the apply will fail — investigate first.
