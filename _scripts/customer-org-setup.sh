@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.39"
+BOOTSTRAP_VERSION="0.2.40"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -72,6 +72,42 @@ elif command -v curl >/dev/null 2>&1; then
   rm -f "${_bootstrap_fd_inc}"
 fi
 unset _bootstrap_fd_dir _bootstrap_fd_inc
+
+# Operator prompts that survive init_logging's tee redirect / piped stdin.
+_bootstrap_tty_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${_bootstrap_tty_dir}/bootstrap-tty-prompt.inc.sh" ]]; then
+  # shellcheck source=bootstrap-tty-prompt.inc.sh
+  source "${_bootstrap_tty_dir}/bootstrap-tty-prompt.inc.sh"
+elif command -v curl >/dev/null 2>&1; then
+  _bootstrap_tty_inc="$(mktemp)"
+  if curl -fsSL --connect-timeout 10 --max-time 45 \
+    "https://raw.githubusercontent.com/${BOOTSTRAP_REPO}/${BOOTSTRAP_GIT_REF}/_scripts/bootstrap-tty-prompt.inc.sh" \
+    -o "${_bootstrap_tty_inc}" 2>/dev/null; then
+    # shellcheck source=/dev/null
+    source "${_bootstrap_tty_inc}"
+  fi
+  rm -f "${_bootstrap_tty_inc}"
+fi
+unset _bootstrap_tty_dir _bootstrap_tty_inc
+# Soft fallback if the include could not be fetched (stale offline copy).
+if ! declare -F bootstrap_confirm_proceed >/dev/null 2>&1; then
+  bootstrap_can_prompt () { [[ -t 0 ]]; }
+  bootstrap_read_tty () {
+    local prompt="$1" __varname="$2" __ans=""
+    IFS= read -r -p "${prompt}" __ans || true
+    printf -v "${__varname}" '%s' "${__ans}"
+  }
+  bootstrap_normalize_yn () {
+    printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+  }
+  bootstrap_confirm_proceed () {
+    local ans=""
+    ${AUTO_APPROVE:-false} && return 0
+    bootstrap_read_tty "Proceed? [y/N] " ans
+    ans="$(bootstrap_normalize_yn "${ans}")"
+    case "${ans}" in y|yes) return 0 ;; *) die "aborted by operator" ;; esac
+  }
+fi
 
 # ---------------------------------------------------------------------------
 # Defaults & globals
@@ -667,10 +703,10 @@ prompt_workload_account_id () {
     say ""
     say "Org already has an ACTIVE account named '${name}' = ${existing_id}."
     say "Refusing to reuse it by name alone (DEPLOY-32 / mistaken 3AM Production link)."
-    if [ ! -t 0 ] || ${AUTO_APPROVE}; then
+    if ! bootstrap_can_prompt || ${AUTO_APPROVE}; then
       die "pass --aws-account-id ${existing_id} to reuse that account, or choose a unique --account-name to create a new one"
     fi
-    read -r -p "Workload AWS account ID to link (must be 12 digits) [${existing_id}]: " ans
+    bootstrap_read_tty "Workload AWS account ID to link (must be 12 digits) [${existing_id}]: " ans
     ans="${ans:-${existing_id}}"
     _validate_aws_account_id_format "${ans}"
     if [ "${ans}" != "${existing_id}" ]; then
@@ -686,11 +722,11 @@ prompt_workload_account_id () {
 
   say ""
   say "No ACTIVE Org account named '${name}'."
-  if [ ! -t 0 ] || ${AUTO_APPROVE}; then
+  if ! bootstrap_can_prompt || ${AUTO_APPROVE}; then
     log "no --aws-account-id; will CREATE a new account named '${name}'" >&2
     return
   fi
-  read -r -p "Workload AWS account ID (12 digits), or press Enter to CREATE '${name}': " ans
+  bootstrap_read_tty "Workload AWS account ID (12 digits), or press Enter to CREATE '${name}': " ans
   if [ -z "${ans}" ]; then
     log "operator chose CREATE for account name '${name}'" >&2
     return
@@ -2160,10 +2196,7 @@ do_apply () {
   say "Script version:     ${BOOTSTRAP_VERSION} (${BOOTSTRAP_VARIANT})"
   say "Script last updated: ${SCRIPT_LAST_UPDATED}"
   say
-  if ! ${AUTO_APPROVE}; then
-    read -r -p "Proceed? [y/N] " ans
-    [ "${ans:-}" = "y" ] || die "aborted by operator"
-  fi
+  bootstrap_confirm_proceed
 
   if ${SKIP_ORG}; then
     log "== Phase 0 skipped (--skip-org / --from-handoff) =="
