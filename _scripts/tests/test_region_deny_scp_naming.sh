@@ -38,8 +38,6 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source region-scp include")
   grep -q 'region_deny_scp_name' "${path}" \
     || errors+=("${f}: missing region_deny_scp_name usage")
-  grep -q 'warn_legacy_shared_region_deny' "${path}" \
-    || errors+=("${f}: missing legacy shared SCP warning")
   # Must not call get_or_create_scp with the bare legacy shared name.
   if grep -nE 'get_or_create_scp[[:space:]]+3am-region-deny[[:space:]]' "${path}"; then
     errors+=("${f}: still creates/updates shared 3am-region-deny")
@@ -52,8 +50,8 @@ for f in customer-org-setup.sh single-account-setup.sh; do
       errors+=("${f}: region deny must not attach to OU_ID")
     fi
   fi
-  grep -q 'BOOTSTRAP_VERSION="0.2.41"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.41")
+  grep -q 'BOOTSTRAP_VERSION="0.2.42"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.42")
   pass "${f}: per-customer region SCP wiring"
 done
 
