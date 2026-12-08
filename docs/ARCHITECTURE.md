@@ -23,6 +23,7 @@ Human-facing product history for operators. **Criterion links** live in the Axel
 
 | Date (UTC) | Summary | PR |
 | --- | --- | --- |
+| 2026-12-08 | Per-customer `3am-region-deny-<customer-id>` SCP (stop sharing one mutable Org-wide region deny) | (this PR) |
 | 2026-10-24 | DEPLOY-44: Phase 5 Apps grants `sns:*` on `3am-*` topics (cert lifecycle CreateTopic) | (this PR) |
 | 2026-10-24 | readiness-ci residency-contract-check: Pass B handoff requires non-empty allowed_regions | [#32](https://github.com/Axelspire/3am-infra-bootstrap/pull/32) |
 | 2026-10-18 | Dependabot path fix for readiness SEC.04 | [#26](https://github.com/Axelspire/3am-infra-bootstrap/pull/26) |
