@@ -23,7 +23,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.40"
+BOOTSTRAP_VERSION="0.2.41"
 BOOTSTRAP_VARIANT="single-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="single-account-setup.sh"
@@ -115,6 +115,34 @@ if ! declare -F bootstrap_confirm_proceed >/dev/null 2>&1; then
     bootstrap_read_tty "Proceed? [y/N] " ans
     ans="$(bootstrap_normalize_yn "${ans}")"
     case "${ans}" in y|yes) return 0 ;; *) die "aborted by operator" ;; esac
+  }
+fi
+
+# Per-customer region-deny SCP naming (never share one mutable Org-wide policy).
+_bootstrap_scp_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${_bootstrap_scp_dir}/bootstrap-region-scp.inc.sh" ]]; then
+  # shellcheck source=bootstrap-region-scp.inc.sh
+  source "${_bootstrap_scp_dir}/bootstrap-region-scp.inc.sh"
+elif command -v curl >/dev/null 2>&1; then
+  _bootstrap_scp_inc="$(mktemp)"
+  if curl -fsSL --connect-timeout 10 --max-time 45 \
+    "https://raw.githubusercontent.com/${BOOTSTRAP_REPO}/${BOOTSTRAP_GIT_REF}/_scripts/bootstrap-region-scp.inc.sh" \
+    -o "${_bootstrap_scp_inc}" 2>/dev/null; then
+    # shellcheck source=/dev/null
+    source "${_bootstrap_scp_inc}"
+  fi
+  rm -f "${_bootstrap_scp_inc}"
+fi
+unset _bootstrap_scp_dir _bootstrap_scp_inc
+if ! declare -F region_deny_scp_name >/dev/null 2>&1; then
+  LEGACY_REGION_DENY_SCP_NAME="3am-region-deny"
+  ROOT_USER_DENY_SCP_NAME="3am-root-user-deny"
+  region_deny_scp_name () {
+    local cid="${1:-}"
+    [ -n "${cid}" ] || die "region_deny_scp_name: customer_id required"
+    local name="3am-region-deny-${cid}"
+    [ "${#name}" -le 128 ] || die "SCP name '${name}' exceeds Organizations 128-character limit"
+    echo "${name}"
   }
 fi
 
@@ -381,7 +409,9 @@ Optional:
                                 caller account id to confirm. With
                                 --auto-approve, required.
   --allowed-regions LIST        CSV, default: "eu-west-1,us-east-1".
-                                Used to parameterise the region-deny SCP.
+                                Allow-list for this customer's
+                                3am-region-deny-<customer-id> SCP only
+                                (does not rewrite any shared Org SCP).
   --deployment-region REGION    Customer primary workload region: where
                                 the state bucket, DynamoDB lock table,
                                 customer CMK and external-ID secret live,
@@ -394,8 +424,9 @@ Optional:
   --breakglass-group NAME       Default: "3AM-BreakGlass".
   --external-idp                Skip user/group creation; expect them to
                                 come from an external IdP via SCIM.
-  --skip-scps                   Do not create or attach the 3am-region-deny
-                                / 3am-root-user-deny SCPs.
+  --skip-scps                   Do not create or attach the per-customer
+                                3am-region-deny-<customer-id> SCP or
+                                3am-root-user-deny.
   --skip-bootstrap              Run Phase 0 (Identity Center / SCPs) only;
                                 skip the Phase 5 bootstrap resources.
   --skip-org                    Skip Phase 0 and run Phase 5 only (useful
@@ -578,7 +609,7 @@ preflight () {
   log "preflight: deployment region = ${DEPLOYMENT_REGION} (state bucket, lock table, customer CMK live here)"
   case ",${ALLOWED_REGIONS_CSV}," in
     *,"${DEPLOYMENT_REGION}",*) : ;;
-    *) die "deployment region '${DEPLOYMENT_REGION}' is not in --allowed-regions '${ALLOWED_REGIONS_CSV}' (the 3am-region-deny SCP would block it)" ;;
+    *) die "deployment region '${DEPLOYMENT_REGION}' is not in --allowed-regions '${ALLOWED_REGIONS_CSV}' (the per-customer region-deny SCP would block it)" ;;
   esac
 
   if ${SKIP_ORG}; then
@@ -712,6 +743,21 @@ attach_policy_if_missing () {
   else
     log "${policy} already attached to ${target}" >&2
   fi
+}
+
+# Warn when the pre-0.2.41 shared Org-wide region SCP still exists. Pass A
+# must never update that policy body again — overlapping Deny SCPs mean the
+# effective allow-list is the intersection of every attached region deny.
+warn_legacy_shared_region_deny () {
+  local scope_desc=$1
+  local legacy_id
+  legacy_id=$(aws organizations list-policies --filter SERVICE_CONTROL_POLICY \
+    --query "Policies[?Name==\`${LEGACY_REGION_DENY_SCP_NAME}\`].Id | [0]" \
+    --output text 2>/dev/null || echo "")
+  if [ -z "${legacy_id}" ] || [ "${legacy_id}" = "None" ]; then
+    return 0
+  fi
+  warn "legacy shared SCP '${LEGACY_REGION_DENY_SCP_NAME}' (${legacy_id}) still exists; Pass A no longer creates or updates it. ${scope_desc}"
 }
 
 get_or_create_permission_set () {
@@ -1982,12 +2028,17 @@ do_apply () {
     else
       log "== Phase 0 step 1/4: SCPs =="
       write_policy_files
-      REGION_POLICY_ID=$(get_or_create_scp 3am-region-deny    "${REGION_POLICY_FILE}")
-      ROOT_POLICY_ID=$(get_or_create_scp   3am-root-user-deny "${ROOT_POLICY_FILE}")
-      # Attach to root: no-op for the management account itself (SCPs do
-      # not apply there) but inherited by any future child accounts.
+      # Per-customer region deny — never rewrite the legacy shared
+      # "3am-region-deny" name. Attach the per-customer policy to root so
+      # future child accounts inherit it (mgmt account itself is SCP-exempt).
+      local region_scp_name
+      region_scp_name=$(region_deny_scp_name "${CUSTOMER_ID}")
+      REGION_POLICY_ID=$(get_or_create_scp "${region_scp_name}" "${REGION_POLICY_FILE}")
+      ROOT_POLICY_ID=$(get_or_create_scp   "${ROOT_USER_DENY_SCP_NAME}" "${ROOT_POLICY_FILE}")
       attach_policy_if_missing "${REGION_POLICY_ID}" "${ROOT_ID}"
       attach_policy_if_missing "${ROOT_POLICY_ID}"   "${ROOT_ID}"
+      warn_legacy_shared_region_deny \
+        "If '${LEGACY_REGION_DENY_SCP_NAME}' remains attached to root ${ROOT_ID}, overlapping Deny SCPs apply (effective allow-list is the intersection). Detach the legacy policy after this org uses only 3am-region-deny-<customer-id>."
     fi
 
     log "== Phase 0 step 2/4: permission sets =="
@@ -2077,10 +2128,27 @@ resolve_outputs () {
   INSTANCE_ARN=$(aws sso-admin list-instances --query 'Instances[0].InstanceArn' --output text 2>/dev/null || echo "")
   IDSTORE_ID=$(aws sso-admin list-instances --query 'Instances[0].IdentityStoreId' --output text 2>/dev/null || echo "")
 
-  REGION_POLICY_ID=$(aws organizations list-policies --filter SERVICE_CONTROL_POLICY \
-                      --query 'Policies[?Name==`3am-region-deny`].Id | [0]' --output text 2>/dev/null || echo "")
+  REGION_POLICY_ID=""
+  if [ -n "${CUSTOMER_ID}" ]; then
+    local _region_scp_name
+    _region_scp_name=$(region_deny_scp_name "${CUSTOMER_ID}" 2>/dev/null || echo "")
+    if [ -n "${_region_scp_name}" ]; then
+      REGION_POLICY_ID=$(aws organizations list-policies --filter SERVICE_CONTROL_POLICY \
+                          --query "Policies[?Name==\`${_region_scp_name}\`].Id | [0]" \
+                          --output text 2>/dev/null || echo "")
+      [ "${REGION_POLICY_ID}" = "None" ] && REGION_POLICY_ID=""
+    fi
+  fi
+  if [ -z "${REGION_POLICY_ID}" ]; then
+    REGION_POLICY_ID=$(aws organizations list-policies --filter SERVICE_CONTROL_POLICY \
+                        --query "Policies[?Name==\`${LEGACY_REGION_DENY_SCP_NAME}\`].Id | [0]" \
+                        --output text 2>/dev/null || echo "")
+    [ "${REGION_POLICY_ID}" = "None" ] && REGION_POLICY_ID=""
+  fi
   ROOT_POLICY_ID=$(aws organizations list-policies --filter SERVICE_CONTROL_POLICY \
-                    --query 'Policies[?Name==`3am-root-user-deny`].Id | [0]' --output text 2>/dev/null || echo "")
+                    --query "Policies[?Name==\`${ROOT_USER_DENY_SCP_NAME}\`].Id | [0]" \
+                    --output text 2>/dev/null || echo "")
+  [ "${ROOT_POLICY_ID}" = "None" ] && ROOT_POLICY_ID=""
 
   if [ -n "${INSTANCE_ARN}" ] && [ "${INSTANCE_ARN}" != "None" ]; then
     local ps

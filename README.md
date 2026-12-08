@@ -42,12 +42,12 @@ and both expose the same `apply` / `preflight` / `outputs` /
 
 | Variant | Script | When to use |
 |---|---|---|
-| **Multi-account** | [`_scripts/customer-org-setup.sh`](_scripts/customer-org-setup.sh) | Default. Creates a dedicated 3AM workload AWS account inside a `3AM` OU under the Org root. Attaches SCPs to the OU. Recommended pattern — keeps the 3AM workload separate from the Org-management account. **Run from Org management.** |
-| **Single-account** | [`_scripts/single-account-setup.sh`](_scripts/single-account-setup.sh) | The 3AM workload runs in the same AWS account as the Org root (small customers, POCs, freshly-signed-up AWS account used as-is). Skips account / OU creation; assignments target the current caller account. Attaches SCPs to root (no-op for the management account but inherited by any future child accounts). Opt out with `--skip-scps`. **Run in that account.** |
+| **Multi-account** | [`_scripts/customer-org-setup.sh`](_scripts/customer-org-setup.sh) | Default. Creates a dedicated 3AM workload AWS account inside a `3AM` OU under the Org root. Attaches `3am-root-user-deny` to the OU and a **per-customer** `3am-region-deny-<customer-id>` SCP to the workload account. Recommended pattern — keeps the 3AM workload separate from the Org-management account. **Run from Org management.** |
+| **Single-account** | [`_scripts/single-account-setup.sh`](_scripts/single-account-setup.sh) | The 3AM workload runs in the same AWS account as the Org root (small customers, POCs, freshly-signed-up AWS account used as-is). Skips account / OU creation; assignments target the current caller account. Attaches per-customer region deny + `3am-root-user-deny` to root (no-op for the management account but inherited by any future child accounts). Opt out with `--skip-scps`. **Run in that account.** |
 
 Both create the same downstream Identity Center surface:
 
-- `3am-region-deny` and `3am-root-user-deny` SCPs.
+- `3am-region-deny-<customer-id>` (per-customer region allow-list) and shared `3am-root-user-deny` SCPs.
 - `PlatformAdmin` (8h) and `BreakGlass` (1h) permission sets.
 - `3AM-Platform-Admins` and `3AM-BreakGlass` groups, members, and the
   account assignments that bind them to the workload account.
@@ -148,20 +148,24 @@ on Pass A. Without the flag the script defaults to CloudShell /
 `--allowed-regions` entry.
 
 `--allowed-regions` (CSV, default `eu-west-1,us-east-1`) is the
-parameter for the `3am-region-deny` SCP only (allow-list, not a deploy
-matrix). Anything not in the list is denied for non-global services;
-IAM, Organizations, Route 53, CloudFront, WAF, STS, KMS, S3
-account-level reads, Health, Tag and Global Accelerator are always
-exempt because they're global or control-plane services. Include at
-minimum your primary workload region and `us-east-1` (CloudFront,
-ACM-for-CloudFront and several global services have hidden `us-east-1`
-API hops).
+parameter for **this customer's** `3am-region-deny-<customer-id>` SCP
+only (allow-list, not a deploy matrix). Pass A never creates or updates
+the legacy shared Org-wide name `3am-region-deny` — rewriting that body
+used to change the allow-list for every account under the shared `3AM`
+OU. Anything not in the list is denied for non-global services; IAM,
+Organizations, Route 53, CloudFront, WAF, STS, KMS, S3 account-level
+reads, Health, Tag and Global Accelerator are always exempt because
+they're global or control-plane services. Include at minimum your
+primary workload region and `us-east-1` (CloudFront, ACM-for-CloudFront
+and several global services have hidden `us-east-1` API hops).
 
 Re-running either script with a different `--allowed-regions` value
-calls `organizations:UpdatePolicy` on the existing SCP, so the policy
-body is rewritten in-place and all existing attachments pick up the
-new region list immediately. The policy name, ID and attachments do
-not change.
+calls `organizations:UpdatePolicy` on **that customer's** region-deny
+SCP only. Other customers' policies are untouched. If a legacy shared
+`3am-region-deny` is still attached higher in the tree, overlapping
+Deny SCPs apply (effective allow-list is the intersection) — detach the
+legacy policy once every workload account has its own
+`3am-region-deny-<customer-id>`.
 
 Logs are written to `$HOME/3am-{org,single-account}-setup-<utc>.log`.
 `outputs-json` re-resolves every value from AWS by name, so it always

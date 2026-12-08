@@ -175,9 +175,12 @@ Additional manual checks worth doing once:
   for the `customer_id` slug. If it already exists, you are in the
   recovery scenario — read §7 before continuing.
 - **OU placement.** `customer-org-setup.sh` will create or reuse an OU
-  called `3AM` (overridable via `--ou-name`). Verify the customer's
-  Org doesn't already have an SCP at the root that conflicts (e.g.
-  region-deny with a different allow-list).
+  called `3AM` (overridable via `--ou-name`). Region deny is
+  **per-customer** (`3am-region-deny-<customer-id>` attached to the
+  workload account) so two customers under the same OU no longer share
+  one mutable allow-list. Still verify the Org does not keep a legacy
+  shared `3am-region-deny` attached to the OU/root with a narrower
+  allow-list — overlapping Deny SCPs intersect.
 - **KMS alias collisions.** The script creates `alias/3am-customer-cmk`
   inside the child / target account. If the customer already has
   something with that alias, the apply will fail — investigate first.

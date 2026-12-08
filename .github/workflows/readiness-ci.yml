@@ -20,6 +20,8 @@ on:
       - '_scripts/customer-org-setup.sh'
       - '_scripts/tests/test_residency_contract.sh'
       - '_scripts/tests/test_pass_b_handoff_load.sh'
+      - '_scripts/tests/test_region_deny_scp_naming.sh'
+      - '_scripts/bootstrap-region-scp.inc.sh'
       - '_scripts/tests/*handoff*'
 
 permissions:
@@ -37,3 +39,12 @@ jobs:
         run: |
           set -euo pipefail
           bash _scripts/tests/test_residency_contract.sh
+  # Region deny must be per-customer (never rewrite shared 3am-region-deny)
+  region-deny-scp-naming:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prove per-customer region-deny SCP naming
+        run: |
+          set -euo pipefail
+          bash _scripts/tests/test_region_deny_scp_naming.sh
