@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.41"
+BOOTSTRAP_VERSION="0.2.42"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -408,8 +408,7 @@ Optional:
                                 with no Org name collision).
   --account-name NAME           Friendly name for a NEW account, or the
                                 existing account's Name for display.
-                                Default: "3AM-<customer-id>" (never the
-                                shared "3AM Production" label).
+                                Default: "3AM-<customer-id>".
   --ou-name NAME                Default: "3AM".
   --allowed-regions LIST        CSV, default: "eu-west-1,us-east-1".
                                 Allow-list for this customer's
@@ -421,10 +420,9 @@ Optional:
                                 live, and which the
                                 --axelspire-artifact-kms-key-arn must
                                 match. Always pass this on Pass A.
-                                Default (legacy): shell AWS_REGION /
-                                CloudShell — NOT every --allowed-regions
-                                entry. Must be listed in
-                                --allowed-regions.
+                                Default: shell AWS_REGION / CloudShell —
+                                NOT every --allowed-regions entry. Must
+                                be listed in --allowed-regions.
   --platform-admins-group NAME  Default: "3AM-Platform-Admins".
   --breakglass-group NAME       Default: "3AM-BreakGlass".
   --external-idp                Skip user/group creation; expect them
@@ -735,7 +733,7 @@ prompt_workload_account_id () {
   if [ -n "${existing_id}" ]; then
     say ""
     say "Org already has an ACTIVE account named '${name}' = ${existing_id}."
-    say "Refusing to reuse it by name alone (DEPLOY-32 / mistaken 3AM Production link)."
+    say "Pass --aws-account-id to reuse it, or choose a unique --account-name."
     if ! bootstrap_can_prompt || ${AUTO_APPROVE}; then
       die "pass --aws-account-id ${existing_id} to reuse that account, or choose a unique --account-name to create a new one"
     fi
@@ -887,20 +885,6 @@ attach_policy_if_missing () {
   fi
 }
 
-# Warn when the pre-0.2.41 shared Org-wide region SCP still exists. Pass A
-# must never update that policy body again — overlapping Deny SCPs mean the
-# effective allow-list is the intersection of every attached region deny.
-warn_legacy_shared_region_deny () {
-  local scope_desc=$1
-  local legacy_id
-  legacy_id=$(aws organizations list-policies --filter SERVICE_CONTROL_POLICY \
-    --query "Policies[?Name==\`${LEGACY_REGION_DENY_SCP_NAME}\`].Id | [0]" \
-    --output text 2>/dev/null || echo "")
-  if [ -z "${legacy_id}" ] || [ "${legacy_id}" = "None" ]; then
-    return 0
-  fi
-  warn "legacy shared SCP '${LEGACY_REGION_DENY_SCP_NAME}' (${legacy_id}) still exists; Pass A no longer creates or updates it. ${scope_desc}"
-}
 
 get_or_create_permission_set () {
   local name=$1 duration=$2 arn description
@@ -2220,7 +2204,6 @@ do_apply () {
   resolve_customer_id
   if [ -z "${ACCOUNT_NAME}" ]; then
     ACCOUNT_NAME="3AM-${CUSTOMER_ID}"
-    log "defaulted --account-name to '${ACCOUNT_NAME}' (unique per customer; was historically '3AM Production')"
   fi
   if ! ${SKIP_ORG} && [ -z "${AWS_ACCOUNT_ID}" ]; then
     prompt_workload_account_id "${ACCOUNT_NAME}"
@@ -2275,8 +2258,6 @@ do_apply () {
     ROOT_POLICY_ID=$(get_or_create_scp   "${ROOT_USER_DENY_SCP_NAME}" "${ROOT_POLICY_FILE}")
     attach_policy_if_missing "${REGION_POLICY_ID}" "${ACCOUNT_ID}"
     attach_policy_if_missing "${ROOT_POLICY_ID}"   "${OU_ID}"
-    warn_legacy_shared_region_deny \
-      "If it remains attached to OU ${OU_ID} (or this account), overlapping Deny SCPs apply (effective allow-list is the intersection). Detach '${LEGACY_REGION_DENY_SCP_NAME}' from the OU after every workload account has its own 3am-region-deny-<customer-id>."
   fi
 
   log "== Phase 0 step 4/6: permission sets =="

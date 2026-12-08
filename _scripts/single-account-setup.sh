@@ -23,7 +23,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.41"
+BOOTSTRAP_VERSION="0.2.42"
 BOOTSTRAP_VARIANT="single-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="single-account-setup.sh"
@@ -417,9 +417,9 @@ Optional:
                                 customer CMK and external-ID secret live,
                                 and which --axelspire-artifact-kms-key-arn
                                 must match. Always pass this on Pass A.
-                                Default (legacy): shell AWS_REGION /
-                                CloudShell — NOT every --allowed-regions
-                                entry. Must be in --allowed-regions.
+                                Default: shell AWS_REGION / CloudShell —
+                                NOT every --allowed-regions entry. Must
+                                be in --allowed-regions.
   --platform-admins-group NAME  Default: "3AM-Platform-Admins".
   --breakglass-group NAME       Default: "3AM-BreakGlass".
   --external-idp                Skip user/group creation; expect them to
@@ -745,20 +745,6 @@ attach_policy_if_missing () {
   fi
 }
 
-# Warn when the pre-0.2.41 shared Org-wide region SCP still exists. Pass A
-# must never update that policy body again — overlapping Deny SCPs mean the
-# effective allow-list is the intersection of every attached region deny.
-warn_legacy_shared_region_deny () {
-  local scope_desc=$1
-  local legacy_id
-  legacy_id=$(aws organizations list-policies --filter SERVICE_CONTROL_POLICY \
-    --query "Policies[?Name==\`${LEGACY_REGION_DENY_SCP_NAME}\`].Id | [0]" \
-    --output text 2>/dev/null || echo "")
-  if [ -z "${legacy_id}" ] || [ "${legacy_id}" = "None" ]; then
-    return 0
-  fi
-  warn "legacy shared SCP '${LEGACY_REGION_DENY_SCP_NAME}' (${legacy_id}) still exists; Pass A no longer creates or updates it. ${scope_desc}"
-}
 
 get_or_create_permission_set () {
   local name=$1 duration=$2 arn description
@@ -2037,8 +2023,6 @@ do_apply () {
       ROOT_POLICY_ID=$(get_or_create_scp   "${ROOT_USER_DENY_SCP_NAME}" "${ROOT_POLICY_FILE}")
       attach_policy_if_missing "${REGION_POLICY_ID}" "${ROOT_ID}"
       attach_policy_if_missing "${ROOT_POLICY_ID}"   "${ROOT_ID}"
-      warn_legacy_shared_region_deny \
-        "If '${LEGACY_REGION_DENY_SCP_NAME}' remains attached to root ${ROOT_ID}, overlapping Deny SCPs apply (effective allow-list is the intersection). Detach the legacy policy after this org uses only 3am-region-deny-<customer-id>."
     fi
 
     log "== Phase 0 step 2/4: permission sets =="

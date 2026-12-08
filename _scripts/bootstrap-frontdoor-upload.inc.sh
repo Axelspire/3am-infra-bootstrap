@@ -80,6 +80,9 @@ maybe_upload_pass_a_outputs_to_frontdoor () {
   _frontdoor_upload_fail_msg
   if [ -n "${http_code}" ] && [ "${http_code}" != "000" ]; then
     echo "WARN: Frontdoor upload HTTP ${http_code}." >&2
+    if [ -s "${out_file}" ]; then
+      echo "WARN: Frontdoor response: $(tr '\n' ' ' <"${out_file}" | cut -c1-300)" >&2
+    fi
   elif [ -s "${err_file}" ]; then
     echo "WARN: Frontdoor upload error: $(tr '\n' ' ' <"${err_file}" | cut -c1-200)" >&2
   fi
