@@ -23,7 +23,7 @@ Human-facing product history for operators. **Criterion links** live in the Axel
 
 | Date (UTC) | Summary | PR |
 | --- | --- | --- |
-| 2026-12-08 | Fleet cutover helper `migrate-region-deny-scp.sh` (attach per-customer; Dan-gated detach/delete of legacy `p-0n0msfyr`) | (this PR) |
+| 2026-12-08 | Remove one-time legacy region-SCP migrate helper (fleet cutover complete) | (this PR) |
 | 2026-12-08 | Per-customer `3am-region-deny-<customer-id>` SCP (stop sharing one mutable Org-wide region deny) | [#42](https://github.com/Axelspire/3am-infra-bootstrap/pull/42) |
 | 2026-10-24 | DEPLOY-44: Phase 5 Apps grants `sns:*` on `3am-*` topics (cert lifecycle CreateTopic) | (this PR) |
 | 2026-10-24 | readiness-ci residency-contract-check: Pass B handoff requires non-empty allowed_regions | [#32](https://github.com/Axelspire/3am-infra-bootstrap/pull/32) |

@@ -161,18 +161,7 @@ and several global services have hidden `us-east-1` API hops).
 
 Re-running either script with a different `--allowed-regions` value
 calls `organizations:UpdatePolicy` on **that customer's** region-deny
-SCP only. Other customers' policies are untouched. If a legacy shared
-`3am-region-deny` is still attached higher in the tree, overlapping
-Deny SCPs apply (effective allow-list is the intersection) — detach the
-legacy policy once every workload account has its own
-`3am-region-deny-<customer-id>`.
-
-For accounts onboarded before `0.2.41` (notably `3am-demo`), use
-[`_scripts/migrate-region-deny-scp.sh`](_scripts/migrate-region-deny-scp.sh)
-from Org management: `attach` the per-customer SCP first, `status` until
-the fleet checklist is green, then Dan-gated `detach-legacy` /
-`delete-legacy` for `p-0n0msfyr`. See
-[3am-deployments OPS-LEGACY-REGION-SCP-CUTOVER](https://github.com/Axelspire/3am-deployments/blob/main/docs/OPS-LEGACY-REGION-SCP-CUTOVER.md).
+SCP only. Other customers' policies are untouched.
 
 Logs are written to `$HOME/3am-{org,single-account}-setup-<utc>.log`.
 `outputs-json` re-resolves every value from AWS by name, so it always
@@ -214,7 +203,7 @@ two nested objects — `phase0` (Identity Center / SCPs) and `phase5`
   "phase0": {
     "identity_center_instance_arn": "arn:aws:sso:::instance/ssoins-…",
     "identity_store_id": "d-90661a8c5a",
-    "region_deny_policy_id": "p-0n0msfyr",
+    "region_deny_policy_id": "p-exampledemo",
     "root_user_deny_policy_id": "p-sjxlgst5",
     "platform_admin_user": "alice@acme.example.com",
     "breakglass_user": "bob@acme.example.com",
