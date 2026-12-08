@@ -14,9 +14,9 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.38"
+BOOTSTRAP_VERSION="0.2.39"
 BOOTSTRAP_VARIANT="multi-account"
-SCRIPT_LAST_UPDATED="2026-11-16"
+SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
 BOOTSTRAP_REPO="${BOOTSTRAP_REPO:-Axelspire/3am-infra-bootstrap}"
 BOOTSTRAP_GIT_REF="${BOOTSTRAP_GIT_REF:-main}"
@@ -55,6 +55,23 @@ elif command -v curl >/dev/null 2>&1; then
   rm -f "${_bootstrap_dns_inc}"
 fi
 unset _bootstrap_dns_dir _bootstrap_dns_inc
+
+# Optional Pass A outputs-json upload to Frontdoor (--frontdoor-upload).
+_bootstrap_fd_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${_bootstrap_fd_dir}/bootstrap-frontdoor-upload.inc.sh" ]]; then
+  # shellcheck source=bootstrap-frontdoor-upload.inc.sh
+  source "${_bootstrap_fd_dir}/bootstrap-frontdoor-upload.inc.sh"
+elif command -v curl >/dev/null 2>&1; then
+  _bootstrap_fd_inc="$(mktemp)"
+  if curl -fsSL --connect-timeout 10 --max-time 45 \
+    "https://raw.githubusercontent.com/${BOOTSTRAP_REPO}/${BOOTSTRAP_GIT_REF}/_scripts/bootstrap-frontdoor-upload.inc.sh" \
+    -o "${_bootstrap_fd_inc}" 2>/dev/null; then
+    # shellcheck source=/dev/null
+    source "${_bootstrap_fd_inc}"
+  fi
+  rm -f "${_bootstrap_fd_inc}"
+fi
+unset _bootstrap_fd_dir _bootstrap_fd_inc
 
 # ---------------------------------------------------------------------------
 # Defaults & globals
@@ -154,6 +171,8 @@ PASS_B_HANDOFF_KEY_PREFIX="handoff"
 FROM_HANDOFF=false
 FROM_HANDOFF_TOKEN=""
 FROM_HANDOFF_PATH=""   # optional local path (tests / offline); customer uses token
+FRONDOOR_UPLOAD=false
+FRONDOOR_UPLOAD_URL=""
 CLI_SET_CUSTOMER_NAME=false
 CLI_SET_CUSTOMER_ID=false
 CLI_SET_ACCOUNT_EMAIL=false
@@ -404,9 +423,17 @@ Phase 5 tuning (defaults are correct for the standard AxelSpire setup):
   --skip-self-update            Do not check GitHub for a newer script
                                 (also: SKIP_SELF_UPDATE=1 or
                                 BOOTSTRAP_SELF_UPDATE_REEXEC=1).
+  --frontdoor-upload            After outputs-json, POST the JSON to
+                                AxelSpire Frontdoor (Bearer =
+                                sha256(account_id)[:12]). Soft-fail only
+                                (5s timeout); never blocks writing the
+                                JSON file — copy&paste on failure.
+  --frontdoor-upload-url URL    Override upload endpoint (default:
+                                https://axelspire.com/dashboard/api/pass-a/upload).
 
-Outputs commands take no per-customer flags; they re-resolve every
-value from AWS using --account-name / --ou-name / group names.
+Outputs commands re-resolve every value from AWS using
+--account-name / --ou-name / group names. --frontdoor-upload is the
+optional exception for outputs-json.
 
 Examples:
   # First run — create a new workload account (unique name; no --aws-account-id)
@@ -486,6 +513,8 @@ parse_args () {
       --log-dir)                   LOG_DIR="$2"; shift 2 ;;
       --quiet)                     QUIET=true; shift ;;
       --skip-self-update)          SKIP_SELF_UPDATE=true; shift ;;
+      --frontdoor-upload)          FRONDOOR_UPLOAD=true; shift ;;
+      --frontdoor-upload-url)      FRONDOOR_UPLOAD_URL="$2"; shift 2 ;;
       -h|--help)                   usage; exit 0 ;;
       *) die "unknown argument: $1 (try --help). Local script ${BOOTSTRAP_VERSION} (${BOOTSTRAP_VARIANT}). Current scripts self-update from GitHub before parsing flags — if this flag is documented on main, re-clone Axelspire/3am-infra-bootstrap (or fix curl to raw.githubusercontent.com) instead of using a stale CloudShell copy." ;;
     esac
@@ -2664,7 +2693,18 @@ do_outputs_json () {
   if [ "${BOOTSTRAP_VARIANT}" = "multi-account" ] && [ -z "${ACCOUNT_EMAIL}" ]; then
     die "outputs-json: multi-account requires --account-email (or SSM /3am/bootstrap/account-email)"
   fi
-  print_outputs_json
+  if ${FRONDOOR_UPLOAD}; then
+    local json
+    json="$(print_outputs_json)"
+    printf '%s\n' "${json}"
+    if declare -F maybe_upload_pass_a_outputs_to_frontdoor >/dev/null 2>&1; then
+      maybe_upload_pass_a_outputs_to_frontdoor "${json}" "${ACCOUNT_ID}" "${FRONDOOR_UPLOAD_URL}"
+    else
+      echo "WARN: Can't upload the file to AxelSpire, copy&paste the outputs-json into the Frontdoor Pass A tab (File upload or paste)." >&2
+    fi
+  else
+    print_outputs_json
+  fi
 }
 
 # ---------------------------------------------------------------------------
