@@ -31,8 +31,10 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.39"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.39")
+  grep -qE 'BOOTSTRAP_VERSION="0\.2\.(39|40|[0-9]+)"' "${path}" \
+    || errors+=("${f}: missing BOOTSTRAP_VERSION")
+  grep -q 'BOOTSTRAP_VERSION="0.2.40"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.40 (current)")
 done
 
 rm -f /tmp/3am-fd-upload-test.out /tmp/3am-fd-upload-test.err
