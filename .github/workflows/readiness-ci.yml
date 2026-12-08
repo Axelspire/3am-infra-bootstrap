@@ -21,8 +21,6 @@ on:
       - '_scripts/tests/test_residency_contract.sh'
       - '_scripts/tests/test_pass_b_handoff_load.sh'
       - '_scripts/tests/test_region_deny_scp_naming.sh'
-      - '_scripts/tests/test_migrate_region_deny_scp.sh'
-      - '_scripts/migrate-region-deny-scp.sh'
       - '_scripts/bootstrap-region-scp.inc.sh'
       - '_scripts/tests/*handoff*'
 
@@ -50,4 +48,3 @@ jobs:
         run: |
           set -euo pipefail
           bash _scripts/tests/test_region_deny_scp_naming.sh
-          bash _scripts/tests/test_migrate_region_deny_scp.sh
