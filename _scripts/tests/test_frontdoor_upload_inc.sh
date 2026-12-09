@@ -44,11 +44,28 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.45"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.45 (current)")
+  grep -q 'BOOTSTRAP_VERSION="0.2.46"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.46 (current)")
   grep -q 'frontdoor_inject_external_id_for_upload' "${path}" \
     || errors+=("${f}: expected External ID inject into Frontdoor upload body")
+  grep -q '_FRONDOOR_EID_FOR_UPLOAD' "${path}" \
+    || errors+=("${f}: expected External ID cache for Frontdoor upload inject")
 done
+
+# Multi-account: External ID must be read under workload creds BEFORE restore_mgmt_creds.
+org="${REPO_ROOT}/_scripts/customer-org-setup.sh"
+python3 - "${org}" <<'PY' || errors+=("customer-org-setup: External ID cache must precede restore_mgmt_creds in resolve_outputs")
+import pathlib, sys
+text = pathlib.Path(sys.argv[1]).read_text()
+# Narrow to resolve_outputs block (starts at resolve_outputs, ends before print_outputs_human).
+start = text.find("\nresolve_outputs ()")
+end = text.find("\nprint_outputs_human ()", start)
+block = text[start:end] if start >= 0 and end > start else ""
+cache = block.find("_FRONDOOR_EID_FOR_UPLOAD=\"$(phase5_read_external_id_value")
+restore = block.find("restore_mgmt_creds")
+if cache < 0 or restore < 0 or cache > restore:
+    raise SystemExit(1)
+PY
 
 grep -q 'Uploaded ${pass_label} outputs-json' "${INC}" \
   || errors+=("upload success message should use pass_label (not hard-coded Pass A)")

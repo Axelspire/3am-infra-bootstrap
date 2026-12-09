@@ -1,9 +1,11 @@
 # Copyright (c) 2026 Axelspire Inc. All rights reserved.
 # Proprietary. Unauthorized use prohibited. support3am@axelspire.com
 
-# bootstrap-frontdoor-upload.inc.sh — optional outputs-json upload to Frontdoor.
+# bootstrap-frontdoor-upload.inc.sh — outputs-json upload to Frontdoor.
 # Sourced by customer-org-setup.sh and single-account-setup.sh.
 #
+# Default: apply auto-uploads after writing outputs JSON. Retry with the
+# `frontdoor-upload` command (or `outputs-json --frontdoor-upload`).
 # Auth token = first 12 hex chars of sha256(AWS account id). Soft-fail only:
 # never abort outputs-json / apply if upload fails.
 #
@@ -12,7 +14,7 @@
 
 FRONDOOR_PASS_A_UPLOAD_URL_DEFAULT="${FRONDOOR_PASS_A_UPLOAD_URL_DEFAULT:-https://axelspire.com/dashboard/api/pass-a/upload}"
 # Browser form (no SSO): paste/upload outputs-json + External ID when CloudShell upload fails.
-FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT="${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT:-https://axelspire.com/dashboard/admin/bootstrap-upload.html}"
+FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT="${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT:-https://axelspire.com/dashboard/bootstrap-upload.html}"
 
 frontdoor_pass_a_upload_token () {
   local account_id="${1:-}"
@@ -167,7 +169,7 @@ maybe_upload_pass_a_outputs_to_frontdoor () {
       fi
       if [ -z "${role_check}" ] || [ "${role_check}" = "null" ]; then
         if printf '%s' "${json}" | grep -q '"phase5"'; then
-          echo "WARN: phase5.deployment_role_arn is empty — Frontdoor stored this as Pass A. Re-run apply --from-handoff, then outputs-json --frontdoor-upload." >&2
+          echo "WARN: phase5.deployment_role_arn is empty — Frontdoor stored this as Pass A. Re-run apply --from-handoff (auto-uploads), or: frontdoor-upload." >&2
         fi
       fi
     fi
