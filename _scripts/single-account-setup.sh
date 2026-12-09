@@ -23,9 +23,9 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.51"
+BOOTSTRAP_VERSION="0.2.52"
 BOOTSTRAP_VARIANT="single-account"
-SCRIPT_LAST_UPDATED="2026-12-08"
+SCRIPT_LAST_UPDATED="2026-12-09"
 BOOTSTRAP_SCRIPT_NAME="single-account-setup.sh"
 BOOTSTRAP_REPO="${BOOTSTRAP_REPO:-Axelspire/3am-infra-bootstrap}"
 BOOTSTRAP_GIT_REF="${BOOTSTRAP_GIT_REF:-main}"
@@ -2147,6 +2147,15 @@ frontdoor_upload_current_outputs () {
 }
 
 do_frontdoor_upload () {
+  # Prefer account_id from last apply outputs when --aws-account-id omitted.
+  if [ -z "${AWS_ACCOUNT_ID}" ] && declare -F frontdoor_account_id_from_outputs_file >/dev/null 2>&1; then
+    local from_file=""
+    from_file="$(frontdoor_account_id_from_outputs_file 2>/dev/null || true)"
+    if [[ "${from_file}" =~ ^[0-9]{12}$ ]]; then
+      AWS_ACCOUNT_ID="${from_file}"
+      echo "frontdoor-upload: using account_id ${AWS_ACCOUNT_ID} from $(frontdoor_default_outputs_path)" >&2
+    fi
+  fi
   resolve_outputs
   if [ -z "${PLATFORM_ADMIN_USER}" ] || [ -z "${BREAKGLASS_USER}" ]; then
     die "frontdoor-upload: platform_admin_user / breakglass_user empty (Pass A used --skip-bootstrap before 0.2.32, or SSM missing). Re-run with --platform-admin-user / --breakglass-user."

@@ -33,8 +33,11 @@ set -e
 [[ "${rc}" -eq 0 ]] || errors+=("upload soft-fail returned ${rc}")
 grep -q "Can't upload to AxelSpire directly" /tmp/3am-fd-upload-test.err \
   || errors+=("missing soft-fail lead-in")
-grep -q './customer-org-setup.sh frontdoor-upload --aws-account-id 123456789012' /tmp/3am-fd-upload-test.err \
+grep -q './customer-org-setup.sh frontdoor-upload' /tmp/3am-fd-upload-test.err \
   || errors+=("soft-fail should show frontdoor-upload retry CLI")
+if grep -q 'frontdoor-upload --aws-account-id' /tmp/3am-fd-upload-test.err; then
+  errors+=("frontdoor-upload soft-fail CLI must not require --aws-account-id")
+fi
 grep -q './customer-org-setup.sh handoff-paste' /tmp/3am-fd-upload-test.err \
   || errors+=("soft-fail should show handoff-paste CLI (not cat)")
 if grep -q 'handoff-paste --aws-account-id' /tmp/3am-fd-upload-test.err; then
@@ -74,8 +77,10 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.51"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.51 (current)")
+  grep -q 'BOOTSTRAP_VERSION="0.2.52"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.52 (current)")
+  grep -q 'frontdoor_account_id_from_outputs_file' "${path}" \
+    || errors+=("${f}: frontdoor-upload should seed account_id from on-disk outputs JSON")
   grep -q 'frontdoor_default_outputs_path\|3am-org-setup-outputs.json\|3am-single-account-setup-outputs.json' "${path}" \
     || errors+=("${f}: handoff-paste should read on-disk outputs JSON")
   if [ "${f}" = "customer-org-setup.sh" ]; then
