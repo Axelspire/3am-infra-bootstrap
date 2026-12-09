@@ -23,7 +23,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.49"
+BOOTSTRAP_VERSION="0.2.50"
 BOOTSTRAP_VARIANT="single-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="single-account-setup.sh"
@@ -2155,9 +2155,9 @@ do_frontdoor_upload () {
 }
 
 # Print marked copy/paste blocks for the public bootstrap-upload form.
-# KISS: read the on-disk apply outputs (account_id is already in the JSON).
+# Emit OUTPUTS-JSON markers first; External ID is best-effort afterward.
 do_handoff_paste () {
-  local path json eid="" role="" region=""
+  local path json eid="" role="" region="" pass_label="Pass A"
   if declare -F frontdoor_default_outputs_path >/dev/null 2>&1; then
     path="$(frontdoor_default_outputs_path)"
   else
@@ -2169,28 +2169,42 @@ do_handoff_paste () {
   jq -e . >/dev/null 2>&1 <<<"${json}" || die "handoff-paste: ${path} is not valid JSON"
   role="$(jq -r '.phase5.deployment_role_arn // empty' <<<"${json}")"
   region="$(jq -r '.region // .deployment_region // empty' <<<"${json}")"
-
   if [ -n "${role}" ] && [ "${role}" != "null" ]; then
-    eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
-    if [ -z "${eid}" ]; then
-      if [ -n "${region}" ] && [ "${region}" != "null" ]; then
-        export AWS_REGION="${region}"
-      fi
-      EXTERNAL_ID_SECRET_ARN="$(aws secretsmanager describe-secret \
-        --secret-id "${EXTERNAL_ID_SECRET_NAME}" \
-        --query 'ARN' --output text 2>/dev/null || true)"
-      [ "${EXTERNAL_ID_SECRET_ARN}" = "None" ] && EXTERNAL_ID_SECRET_ARN=""
-      if [ -n "${EXTERNAL_ID_SECRET_ARN}" ] && declare -F phase5_read_external_id_value >/dev/null 2>&1; then
-        eid="$(phase5_read_external_id_value 2>/dev/null || true)"
-      fi
+    pass_label="Pass B"
+  fi
+
+  echo "===== BEGIN OUTPUTS-JSON (copy everything below into the upload form) ====="
+  printf '%s\n' "${json}"
+  echo "===== END OUTPUTS-JSON ====="
+
+  if [ "${pass_label}" != "Pass B" ]; then
+    return 0
+  fi
+
+  eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
+  if [ -z "${eid}" ]; then
+    if [ -n "${region}" ] && [ "${region}" != "null" ]; then
+      export AWS_REGION="${region}"
+    fi
+    EXTERNAL_ID_SECRET_ARN="$(aws secretsmanager describe-secret \
+      --secret-id "${EXTERNAL_ID_SECRET_NAME}" \
+      --query 'ARN' --output text 2>/dev/null || true)"
+    [ "${EXTERNAL_ID_SECRET_ARN}" = "None" ] && EXTERNAL_ID_SECRET_ARN=""
+    if [ -n "${EXTERNAL_ID_SECRET_ARN}" ] && declare -F phase5_read_external_id_value >/dev/null 2>&1; then
+      eid="$(phase5_read_external_id_value 2>/dev/null || true)"
     fi
   fi
 
-  if declare -F frontdoor_print_handoff_paste_blocks >/dev/null 2>&1; then
-    frontdoor_print_handoff_paste_blocks "${json}" "${eid}"
+  echo ""
+  echo "===== BEGIN EXTERNAL-ID (included automatically when you paste the whole output) ====="
+  if [ -n "${eid}" ]; then
+    printf '%s\n' "${eid}"
   else
-    printf '%s\n' "${json}"
+    echo "# ERROR: External ID unavailable in this session."
+    echo "# Read it in the workload account:"
+    echo "#   aws secretsmanager get-secret-value --secret-id /3am/license/external-id --query SecretString --output text"
   fi
+  echo "===== END EXTERNAL-ID ====="
 }
 
 # Persist Pass A identity into account SSM when Phase 5 is skipped.

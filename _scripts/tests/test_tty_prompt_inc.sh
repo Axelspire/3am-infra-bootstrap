@@ -40,8 +40,8 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source tty-prompt include")
   grep -q 'bootstrap_confirm_proceed' "${path}" \
     || errors+=("${f}: missing bootstrap_confirm_proceed call")
-  grep -q 'BOOTSTRAP_VERSION="0.2.49"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.49")
+  grep -q 'BOOTSTRAP_VERSION="0.2.50"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.50")
   # Old brittle exact-match must be gone from apply path
   if grep -n 'read -r -p "Proceed' "${path}"; then
     errors+=("${f}: still has inline Proceed read")
