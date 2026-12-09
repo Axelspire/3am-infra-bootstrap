@@ -40,12 +40,24 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.43"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.43 (current)")
+  grep -q 'BOOTSTRAP_VERSION="0.2.44"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.44 (current)")
+  grep -q 'frontdoor_inject_external_id_for_upload' "${path}" \
+    || errors+=("${f}: expected External ID inject into Frontdoor upload body")
 done
 
 grep -q 'Uploaded ${pass_label} outputs-json' "${INC}" \
   || errors+=("upload success message should use pass_label (not hard-coded Pass A)")
+
+# Pass B upload inject: External ID rides POST body only.
+injected="$(frontdoor_inject_external_id_for_upload "${pass_b_json}" 'secret-external-id-value')"
+printf '%s' "${injected}" | grep -qE '"external_id_value"[[:space:]]*:[[:space:]]*"secret-external-id-value"' \
+  || errors+=("Pass B inject should add phase5.external_id_value")
+# Pass A must not get the secret even if a value is passed.
+pass_a_injected="$(frontdoor_inject_external_id_for_upload "${pass_a_json}" 'secret-external-id-value')"
+if printf '%s' "${pass_a_injected}" | grep -q 'external_id_value'; then
+  errors+=("Pass A inject must not add external_id_value")
+fi
 
 rm -f /tmp/3am-fd-upload-test.out /tmp/3am-fd-upload-test.err
 

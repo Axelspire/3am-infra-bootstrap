@@ -430,9 +430,13 @@ Send that file to AxelSpire over the agreed secure channel. It
 contains every ARN/ID that AxelSpire's `customer-onboard` workflow
 needs (see [The output JSON](#the-output-json) for the schema).
 
-The **external-ID secret value** is intentionally not in the JSON
-(only its ARN, under `phase5.external_id_secret_arn`). It must be
-shared separately. To read it:
+The **external-ID secret value** is intentionally not printed in
+`outputs-json` stdout / on-disk files (only its ARN, under
+`phase5.external_id_secret_arn`). Preferred hand-off: Pass B
+`outputs-json --frontdoor-upload` (0.2.44+) injects
+`phase5.external_id_value` into the HTTPS POST body only; Frontdoor
+holds it briefly, ops Mirrors to CI Secrets Manager, then purges the
+temporary copy. OOB paste remains the fallback. To read it manually:
 
 ```sh
 # Single-account: read directly from the current account.

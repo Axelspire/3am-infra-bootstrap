@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.43"
+BOOTSTRAP_VERSION="0.2.44"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -2782,11 +2782,24 @@ do_outputs_json () {
     die "outputs-json: multi-account requires --account-email (or SSM /3am/bootstrap/account-email)"
   fi
   if ${FRONDOOR_UPLOAD}; then
-    local json
+    local json upload_json eid=""
     json="$(print_outputs_json)"
+    # Stdout stays ARN-only (no External ID value on disk / terminal).
     printf '%s\n' "${json}"
+    upload_json="${json}"
+    # Pass B: inject External ID into the HTTPS POST body only (most secure path).
+    if [ -n "${DEPLOYMENT_ROLE_ARN}" ] && [ -n "${EXTERNAL_ID_SECRET_ARN}" ]; then
+      if declare -F phase5_read_external_id_value >/dev/null 2>&1; then
+        eid="$(phase5_read_external_id_value 2>/dev/null || true)"
+      fi
+      if [ -n "${eid}" ] && declare -F frontdoor_inject_external_id_for_upload >/dev/null 2>&1; then
+        upload_json="$(frontdoor_inject_external_id_for_upload "${json}" "${eid}")"
+      elif [ -n "${DEPLOYMENT_ROLE_ARN}" ]; then
+        echo "WARN: Pass B External ID not injected into Frontdoor upload (secret read failed). Ops can Mirror via OOB paste." >&2
+      fi
+    fi
     if declare -F maybe_upload_pass_a_outputs_to_frontdoor >/dev/null 2>&1; then
-      maybe_upload_pass_a_outputs_to_frontdoor "${json}" "${ACCOUNT_ID}" "${FRONDOOR_UPLOAD_URL}"
+      maybe_upload_pass_a_outputs_to_frontdoor "${upload_json}" "${ACCOUNT_ID}" "${FRONDOOR_UPLOAD_URL}"
     else
       echo "WARN: Can't upload the file to AxelSpire, copy&paste the outputs-json into the Frontdoor Pass A tab (File upload or paste)." >&2
     fi
