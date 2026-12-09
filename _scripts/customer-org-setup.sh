@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.50"
+BOOTSTRAP_VERSION="0.2.51"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -2477,7 +2477,8 @@ do_handoff_paste () {
       if [ -n "${EXTERNAL_ID_SECRET_ARN}" ] && declare -F phase5_read_external_id_value >/dev/null 2>&1; then
         eid="$(phase5_read_external_id_value 2>/dev/null || true)"
       fi
-      restore_mgmt_creds 2>/dev/null || true
+      # Quiet: restore_mgmt_creds logs to stdout; must not sit between paste markers.
+      restore_mgmt_creds >/dev/null 2>&1 || true
     fi
   fi
 
