@@ -131,6 +131,21 @@ frontdoor_default_outputs_path () {
   fi
 }
 
+# After paste markers: blank lines + form URI / what to paste (Pass A vs Pass B).
+# Args: pass_label
+frontdoor_print_handoff_form_hint () {
+  local pass_label="${1:-Pass A}"
+  local form_url="${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL:-$FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT}"
+
+  echo ""
+  echo ""
+  if [ "${pass_label}" = "Pass B" ]; then
+    echo "Open ${form_url} and paste this entire output into the form (OUTPUTS-JSON and EXTERNAL-ID blocks, including the ===== BEGIN/END ===== lines)."
+  else
+    echo "Open ${form_url} and paste this entire output into the form (include the ===== BEGIN/END ===== lines)."
+  fi
+}
+
 # Print marked blocks for the public bootstrap-upload form.
 # Args: arn_only_json [external_id_value]
 # External ID block only for Pass B. Form accepts the whole paste (markers + JSON).
@@ -157,6 +172,8 @@ frontdoor_print_handoff_paste_blocks () {
     fi
     echo "===== END EXTERNAL-ID ====="
   fi
+
+  frontdoor_print_handoff_form_hint "${pass_label}"
 }
 
 # Soft-fail guidance after upload failure (Dan / customer CloudShell copy).
