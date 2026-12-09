@@ -74,8 +74,8 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.50"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.50 (current)")
+  grep -q 'BOOTSTRAP_VERSION="0.2.51"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.51 (current)")
   grep -q 'frontdoor_default_outputs_path\|3am-org-setup-outputs.json\|3am-single-account-setup-outputs.json' "${path}" \
     || errors+=("${f}: handoff-paste should read on-disk outputs JSON")
   if [ "${f}" = "customer-org-setup.sh" ]; then
@@ -91,6 +91,9 @@ block = text[start:end] if start >= 0 and end > start else ""
 if "assume_workload_creds" in block:
     raise SystemExit(1)
 if "_handoff_paste_soft_assume" not in block:
+    raise SystemExit(1)
+# restore_mgmt_creds logs to stdout — must be silenced between paste markers.
+if "restore_mgmt_creds >/dev/null 2>&1" not in block:
     raise SystemExit(1)
 PY
   fi
