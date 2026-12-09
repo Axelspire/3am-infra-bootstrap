@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.46"
+BOOTSTRAP_VERSION="0.2.47"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -386,11 +386,15 @@ handoff JSON blob for AxelSpire.
 (not AxelSpire CI 033113129683; not the workload child as the only session).
 
 Commands:
-  apply        Run / resume the full setup (default).
-  preflight    Run only the preflight checks (no AWS writes).
-  outputs      Re-resolve and print outputs as human-readable text.
-  outputs-json Re-resolve and print outputs as JSON (for CI/CD ingestion).
-  help         Show this help.
+  apply            Run / resume the full setup (default). Auto-uploads
+                   outputs-json to AxelSpire Frontdoor (soft-fail).
+  preflight        Run only the preflight checks (no AWS writes).
+  outputs          Re-resolve and print outputs as human-readable text.
+  outputs-json     Re-resolve and print outputs as JSON (for CI/CD ingestion).
+  frontdoor-upload Re-resolve and POST outputs-json to Frontdoor only
+                   (retry after a soft-fail; same as outputs-json
+                   --frontdoor-upload without printing JSON).
+  help             Show this help.
 
 Required on first apply (subsequent runs reuse existing resources):
   --customer-name NAME          Customer display name, e.g. "Acme Corp".
@@ -494,17 +498,16 @@ Phase 5 tuning (defaults are correct for the standard AxelSpire setup):
   --skip-self-update            Do not check GitHub for a newer script
                                 (also: SKIP_SELF_UPDATE=1 or
                                 BOOTSTRAP_SELF_UPDATE_REEXEC=1).
-  --frontdoor-upload            After outputs-json, POST the JSON to
-                                AxelSpire Frontdoor (Bearer =
-                                sha256(account_id)[:12]). Soft-fail only
-                                (5s timeout); never blocks writing the
-                                JSON file — copy&paste on failure.
+  --no-frontdoor-upload         On apply: skip the automatic Frontdoor
+                                upload (still writes the local JSON file).
+  --frontdoor-upload            With outputs-json: also POST to Frontdoor
+                                (same as the frontdoor-upload command).
+                                Soft-fail only (5s timeout).
   --frontdoor-upload-url URL    Override upload endpoint (default:
                                 https://axelspire.com/dashboard/api/pass-a/upload).
 
-Outputs commands re-resolve every value from AWS using
---account-name / --ou-name / group names. --frontdoor-upload is the
-optional exception for outputs-json.
+Outputs / frontdoor-upload re-resolve every value from AWS using
+--aws-account-id / --account-name / --ou-name / group names.
 
 Examples:
   # First run — create a new workload account (unique name; no --aws-account-id)
@@ -525,8 +528,11 @@ Examples:
     --breakglass-user 3am-eyes@axelspire.com \
     --skip-bootstrap
 
-  # Pass B — 32-hex token from READY CUSTOMER-PACK
+  # Pass B — 32-hex token from READY CUSTOMER-PACK (auto-uploads to Frontdoor)
   ./customer-org-setup.sh apply --skip-org --from-handoff a1b2c3d4e5f60718293a4b5c6d7e8f90
+
+  # Retry Frontdoor upload only (e.g. after soft-fail / no outbound HTTPS earlier)
+  ./customer-org-setup.sh frontdoor-upload --aws-account-id 415571557053
 
   # CI ingestion later (pin account id — do not rely on --account-name alone)
   ./customer-org-setup.sh outputs-json --aws-account-id 415571557053 > org-setup.json
@@ -584,7 +590,8 @@ parse_args () {
       --log-dir)                   LOG_DIR="$2"; shift 2 ;;
       --quiet)                     QUIET=true; shift ;;
       --skip-self-update)          SKIP_SELF_UPDATE=true; shift ;;
-      --frontdoor-upload)          FRONDOOR_UPLOAD=true; shift ;;
+      --no-frontdoor-upload)       APPLY_AUTO_FRONDOOR_UPLOAD=false; shift ;;
+      --frontdoor-upload)          FRONDOOR_UPLOAD=true; APPLY_AUTO_FRONDOOR_UPLOAD=true; shift ;;
       --frontdoor-upload-url)      FRONDOOR_UPLOAD_URL="$2"; shift 2 ;;
       -h|--help)                   usage; exit 0 ;;
       *) die "unknown argument: $1 (try --help). Local script ${BOOTSTRAP_VERSION} (${BOOTSTRAP_VARIANT}). Current scripts self-update from GitHub before parsing flags — if this flag is documented on main, re-clone Axelspire/3am-infra-bootstrap (or fix curl to raw.githubusercontent.com) instead of using a stale CloudShell copy." ;;
@@ -2148,6 +2155,8 @@ EOF
   phase5_get_or_create_external_id_secret
   local external_id_value
   external_id_value=$(phase5_read_external_id_value)
+  # Cache for apply auto Frontdoor upload (POST body only; never printed).
+  _FRONDOOR_EID_FOR_UPLOAD="${external_id_value}"
 
   log "== Phase 5 step 3/6: ThreeAM-Deployment role =="
   phase5_write_policy_files "${external_id_value}" "${admin_arns_json}"
@@ -2324,7 +2333,63 @@ do_apply () {
   print_outputs_human
   print_outputs_json > "${LOG_DIR}/3am-org-setup-outputs.json"
   log "outputs JSON: ${LOG_DIR}/3am-org-setup-outputs.json"
+  if ${APPLY_AUTO_FRONDOOR_UPLOAD}; then
+    log "== Frontdoor upload (auto; soft-fail) =="
+    frontdoor_upload_current_outputs
+    log "If upload soft-failed above, retry: ${BOOTSTRAP_SCRIPT_NAME} frontdoor-upload --aws-account-id ${ACCOUNT_ID}"
+  else
+    log "Frontdoor upload skipped (--no-frontdoor-upload)."
+  fi
   log "DONE."
+}
+
+# Soft-upload current in-memory outputs to Frontdoor. Never exits non-zero.
+# Does not print JSON to stdout (apply already wrote the file; upload-only
+# command should stay quiet on stdout).
+frontdoor_upload_current_outputs () {
+  local json upload_json eid="" form_url
+  if [ -z "${PLATFORM_ADMIN_USER}" ] || [ -z "${BREAKGLASS_USER}" ]; then
+    echo "WARN: Frontdoor upload skipped — platform_admin_user / breakglass_user empty." >&2
+    return 0
+  fi
+  if [ -z "${ACCOUNT_ID}" ] || [ "${ACCOUNT_ID}" = "None" ]; then
+    echo "WARN: Frontdoor upload skipped — ACCOUNT_ID unset." >&2
+    return 0
+  fi
+  json="$(print_outputs_json)"
+  upload_json="${json}"
+  if [ -n "${DEPLOYMENT_ROLE_ARN}" ] && [ "${DEPLOYMENT_ROLE_ARN}" != "None" ]; then
+    eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
+    _FRONDOOR_EID_FOR_UPLOAD=""
+    if [ -z "${eid}" ] && [ -n "${EXTERNAL_ID_SECRET_ARN}" ]; then
+      eid="$(phase5_read_external_id_value 2>/dev/null || true)"
+    fi
+    if [ -n "${eid}" ] && declare -F frontdoor_inject_external_id_for_upload >/dev/null 2>&1; then
+      upload_json="$(frontdoor_inject_external_id_for_upload "${json}" "${eid}")"
+    else
+      form_url="${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL:-${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT:-https://axelspire.com/dashboard/bootstrap-upload.html}}"
+      echo "WARN: Pass B JSON will upload without the External ID (secret read failed)." >&2
+      echo "WARN: Unlock needs the External ID — open ${form_url}" >&2
+      echo "WARN: and paste the same outputs-json PLUS the External ID from workload" >&2
+      echo "WARN: Secrets Manager (/3am/license/external-id), or send it to AxelSpire securely." >&2
+    fi
+  fi
+  if declare -F maybe_upload_pass_a_outputs_to_frontdoor >/dev/null 2>&1; then
+    maybe_upload_pass_a_outputs_to_frontdoor "${upload_json}" "${ACCOUNT_ID}" "${FRONDOOR_UPLOAD_URL}"
+  else
+    echo "WARN: Can't upload the file to AxelSpire, copy&paste the outputs-json into the Frontdoor Pass A tab (File upload or paste)." >&2
+  fi
+}
+
+do_frontdoor_upload () {
+  resolve_outputs
+  if [ -z "${PLATFORM_ADMIN_USER}" ] || [ -z "${BREAKGLASS_USER}" ]; then
+    die "frontdoor-upload: platform_admin_user / breakglass_user empty (Pass A used --skip-bootstrap before 0.2.32, or SSM missing). Re-run with --platform-admin-user / --breakglass-user / --account-email, or re-apply Pass A with script >= 0.2.32."
+  fi
+  if [ -z "${ACCOUNT_EMAIL}" ]; then
+    die "frontdoor-upload: multi-account requires --account-email (or SSM /3am/bootstrap/account-email)"
+  fi
+  frontdoor_upload_current_outputs
 }
 
 # Persist Pass A identity into the child account SSM so outputs-json /
@@ -2803,36 +2868,9 @@ do_outputs_json () {
     die "outputs-json: multi-account requires --account-email (or SSM /3am/bootstrap/account-email)"
   fi
   if ${FRONDOOR_UPLOAD}; then
-    local json upload_json eid=""
-    json="$(print_outputs_json)"
     # Stdout stays ARN-only (no External ID value on disk / terminal).
-    printf '%s\n' "${json}"
-    upload_json="${json}"
-    # Pass B: inject External ID into the HTTPS POST body only (most secure path).
-    # Prefer value cached under workload creds in resolve_outputs (mgmt cannot read it).
-    if [ -n "${DEPLOYMENT_ROLE_ARN}" ] && [ "${DEPLOYMENT_ROLE_ARN}" != "None" ]; then
-      eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
-      _FRONDOOR_EID_FOR_UPLOAD=""
-      if [ -z "${eid}" ] && [ -n "${EXTERNAL_ID_SECRET_ARN}" ]; then
-        if declare -F phase5_read_external_id_value >/dev/null 2>&1; then
-          eid="$(phase5_read_external_id_value 2>/dev/null || true)"
-        fi
-      fi
-      if [ -n "${eid}" ] && declare -F frontdoor_inject_external_id_for_upload >/dev/null 2>&1; then
-        upload_json="$(frontdoor_inject_external_id_for_upload "${json}" "${eid}")"
-      else
-        local form_url="${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL:-${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT:-https://axelspire.com/dashboard/bootstrap-upload.html}}"
-        echo "WARN: Pass B JSON will upload without the External ID (secret read failed)." >&2
-        echo "WARN: Unlock needs the External ID — open ${form_url}" >&2
-        echo "WARN: and paste the same outputs-json PLUS the External ID from workload" >&2
-        echo "WARN: Secrets Manager (/3am/license/external-id), or send it to AxelSpire securely." >&2
-      fi
-    fi
-    if declare -F maybe_upload_pass_a_outputs_to_frontdoor >/dev/null 2>&1; then
-      maybe_upload_pass_a_outputs_to_frontdoor "${upload_json}" "${ACCOUNT_ID}" "${FRONDOOR_UPLOAD_URL}"
-    else
-      echo "WARN: Can't upload the file to AxelSpire, copy&paste the outputs-json into the Frontdoor Pass A tab (File upload or paste)." >&2
-    fi
+    print_outputs_json
+    frontdoor_upload_current_outputs
   else
     print_outputs_json
   fi
@@ -2865,13 +2903,14 @@ main () {
   # outputs-json must emit clean JSON on stdout — initialise logging
   # only for commands that benefit from it.
   case "${COMMAND}" in
-    apply|preflight) init_logging ;;
+    apply|preflight|frontdoor-upload) init_logging ;;
   esac
   case "${COMMAND}" in
-    apply)        do_apply ;;
-    preflight)    do_preflight ;;
-    outputs)      do_outputs ;;
-    outputs-json) do_outputs_json ;;
+    apply)             do_apply ;;
+    preflight)         do_preflight ;;
+    outputs)           do_outputs ;;
+    outputs-json)      do_outputs_json ;;
+    frontdoor-upload)  do_frontdoor_upload ;;
     *) usage; die "unknown command: ${COMMAND}" ;;
   esac
 }
