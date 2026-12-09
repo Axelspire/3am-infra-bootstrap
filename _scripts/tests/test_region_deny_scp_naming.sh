@@ -50,8 +50,8 @@ for f in customer-org-setup.sh single-account-setup.sh; do
       errors+=("${f}: region deny must not attach to OU_ID")
     fi
   fi
-  grep -q 'BOOTSTRAP_VERSION="0.2.44"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.44")
+  grep -q 'BOOTSTRAP_VERSION="0.2.45"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.45")
   pass "${f}: per-customer region SCP wiring"
 done
 

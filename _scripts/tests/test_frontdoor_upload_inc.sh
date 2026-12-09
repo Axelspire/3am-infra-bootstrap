@@ -29,10 +29,14 @@ maybe_upload_pass_a_outputs_to_frontdoor "${pass_b_json}" '123456789012' \
 rc=$?
 set -e
 [[ "${rc}" -eq 0 ]] || errors+=("upload soft-fail returned ${rc}")
-grep -q "Can't upload the file to AxelSpire" /tmp/3am-fd-upload-test.err \
+grep -q "Can't upload to AxelSpire Frontdoor" /tmp/3am-fd-upload-test.err \
   || errors+=("missing soft-fail message")
-grep -q "Pass B tab" /tmp/3am-fd-upload-test.err \
-  || errors+=("soft-fail should mention Pass B tab for Pass B-shaped JSON")
+grep -q "Hand over securely to AxelSpire" /tmp/3am-fd-upload-test.err \
+  || errors+=("soft-fail should tell customer to hand over securely")
+grep -q "Pass B" /tmp/3am-fd-upload-test.err \
+  || errors+=("soft-fail should mention Pass B for Pass B-shaped JSON")
+grep -q "bootstrap-upload.html" /tmp/3am-fd-upload-test.err \
+  || errors+=("soft-fail should point at bootstrap-upload.html")
 
 for f in customer-org-setup.sh single-account-setup.sh; do
   path="${REPO_ROOT}/_scripts/${f}"
@@ -40,14 +44,18 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.44"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.44 (current)")
+  grep -q 'BOOTSTRAP_VERSION="0.2.45"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.45 (current)")
   grep -q 'frontdoor_inject_external_id_for_upload' "${path}" \
     || errors+=("${f}: expected External ID inject into Frontdoor upload body")
 done
 
 grep -q 'Uploaded ${pass_label} outputs-json' "${INC}" \
   || errors+=("upload success message should use pass_label (not hard-coded Pass A)")
+grep -q 'Hand over securely to AxelSpire' "${INC}" \
+  || errors+=("soft-fail must tell customer to hand over outputs-json (+ External ID for Pass B)")
+grep -q 'bootstrap-upload.html' "${INC}" \
+  || errors+=("soft-fail must point at bootstrap-upload.html form")
 
 # Pass B upload inject: External ID rides POST body only.
 injected="$(frontdoor_inject_external_id_for_upload "${pass_b_json}" 'secret-external-id-value')"
