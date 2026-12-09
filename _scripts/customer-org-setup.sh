@@ -14,9 +14,9 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.51"
+BOOTSTRAP_VERSION="0.2.52"
 BOOTSTRAP_VARIANT="multi-account"
-SCRIPT_LAST_UPDATED="2026-12-08"
+SCRIPT_LAST_UPDATED="2026-12-09"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
 BOOTSTRAP_REPO="${BOOTSTRAP_REPO:-Axelspire/3am-infra-bootstrap}"
 BOOTSTRAP_GIT_REF="${BOOTSTRAP_GIT_REF:-main}"
@@ -394,6 +394,8 @@ Commands:
   frontdoor-upload Re-resolve and POST outputs-json to Frontdoor only
                    (retry after a soft-fail; same as outputs-json
                    --frontdoor-upload without printing JSON).
+                   If --aws-account-id is omitted, uses account_id from
+                   $HOME/3am-org-setup-outputs.json (last apply).
   handoff-paste    Print marked outputs-json (+ External ID for Pass B)
                    for the public bootstrap-upload form (copy/paste).
   help             Show this help.
@@ -508,8 +510,9 @@ Phase 5 tuning (defaults are correct for the standard AxelSpire setup):
   --frontdoor-upload-url URL    Override upload endpoint (default:
                                 https://axelspire.com/dashboard/api/pass-a/upload).
 
-Outputs / frontdoor-upload re-resolve every value from AWS using
---aws-account-id / --account-name / --ou-name / group names.
+Outputs / frontdoor-upload re-resolve every value from AWS. Pin with
+--aws-account-id when you have it; otherwise frontdoor-upload reads
+account_id from $HOME/3am-org-setup-outputs.json.
 
 Examples:
   # First run — create a new workload account (unique name; no --aws-account-id)
@@ -533,7 +536,9 @@ Examples:
   # Pass B — 32-hex token from READY CUSTOMER-PACK (auto-uploads to Frontdoor)
   ./customer-org-setup.sh apply --skip-org --from-handoff a1b2c3d4e5f60718293a4b5c6d7e8f90
 
-  # Retry Frontdoor upload only (e.g. after soft-fail / no outbound HTTPS earlier)
+  # Retry Frontdoor upload only (reads account_id from last outputs JSON)
+  ./customer-org-setup.sh frontdoor-upload
+  # Or pin explicitly:
   ./customer-org-setup.sh frontdoor-upload --aws-account-id 415571557053
 
   # Soft-fail fallback: print marked blocks to paste into bootstrap-upload.html
@@ -2387,6 +2392,16 @@ frontdoor_upload_current_outputs () {
 }
 
 do_frontdoor_upload () {
+  # Soft-fail retry: last apply already wrote 3am-org-setup-outputs.json with
+  # account_id — do not require --aws-account-id when that file is present.
+  if [ -z "${AWS_ACCOUNT_ID}" ] && declare -F frontdoor_account_id_from_outputs_file >/dev/null 2>&1; then
+    local from_file=""
+    from_file="$(frontdoor_account_id_from_outputs_file 2>/dev/null || true)"
+    if [[ "${from_file}" =~ ^[0-9]{12}$ ]]; then
+      AWS_ACCOUNT_ID="${from_file}"
+      echo "frontdoor-upload: using account_id ${AWS_ACCOUNT_ID} from $(frontdoor_default_outputs_path)" >&2
+    fi
+  fi
   resolve_outputs
   if [ -z "${PLATFORM_ADMIN_USER}" ] || [ -z "${BREAKGLASS_USER}" ]; then
     die "frontdoor-upload: platform_admin_user / breakglass_user empty (Pass A used --skip-bootstrap before 0.2.32, or SSM missing). Re-run with --platform-admin-user / --breakglass-user / --account-email, or re-apply Pass A with script >= 0.2.32."

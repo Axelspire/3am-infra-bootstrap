@@ -90,15 +90,29 @@ frontdoor_inject_external_id_for_upload () {
 }
 
 # Retry / handoff-paste CLI lines for soft-fail guidance.
-# Uses BOOTSTRAP_SCRIPT_NAME + BOOTSTRAP_VARIANT when set by the sourcing script.
+# Uses BOOTSTRAP_SCRIPT_NAME when set by the sourcing script.
+# Flagless: frontdoor-upload reads account_id from the on-disk outputs JSON
+# when --aws-account-id is omitted (same file handoff-paste uses).
 frontdoor_retry_upload_cli () {
-  local account_id="${1:-}"
   local script="${BOOTSTRAP_SCRIPT_NAME:-setup.sh}"
-  if [ "${BOOTSTRAP_VARIANT:-}" = "multi-account" ] && [[ "${account_id}" =~ ^[0-9]{12}$ ]]; then
-    printf './%s frontdoor-upload --aws-account-id %s' "${script}" "${account_id}"
-  else
-    printf './%s frontdoor-upload' "${script}"
+  printf './%s frontdoor-upload' "${script}"
+}
+
+# account_id from last apply outputs JSON ($HOME/3am-*-outputs.json).
+# Prints 12-digit id on success; returns 1 if missing / invalid.
+frontdoor_account_id_from_outputs_file () {
+  local path json account_id=""
+  if ! declare -F frontdoor_default_outputs_path >/dev/null 2>&1; then
+    return 1
   fi
+  path="$(frontdoor_default_outputs_path)"
+  [ -f "${path}" ] || return 1
+  command -v jq >/dev/null 2>&1 || return 1
+  json="$(cat "${path}" 2>/dev/null || true)"
+  [ -n "${json}" ] || return 1
+  account_id="$(jq -r '.account_id // empty' <<<"${json}" 2>/dev/null || true)"
+  [[ "${account_id}" =~ ^[0-9]{12}$ ]] || return 1
+  printf '%s' "${account_id}"
 }
 
 # Always flagless — handoff-paste reads the on-disk outputs JSON (account_id is inside).
