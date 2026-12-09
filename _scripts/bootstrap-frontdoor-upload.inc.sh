@@ -101,20 +101,25 @@ frontdoor_retry_upload_cli () {
   fi
 }
 
+# Always flagless — handoff-paste reads the on-disk outputs JSON (account_id is inside).
 frontdoor_handoff_paste_cli () {
-  local account_id="${1:-}"
   local script="${BOOTSTRAP_SCRIPT_NAME:-setup.sh}"
-  if [ "${BOOTSTRAP_VARIANT:-}" = "multi-account" ] && [[ "${account_id}" =~ ^[0-9]{12}$ ]]; then
-    printf './%s handoff-paste --aws-account-id %s' "${script}" "${account_id}"
+  printf './%s handoff-paste' "${script}"
+}
+
+# Default path written by apply (LOG_DIR defaults to $HOME).
+frontdoor_default_outputs_path () {
+  local dir="${LOG_DIR:-${HOME}}"
+  if [ "${BOOTSTRAP_VARIANT:-}" = "single-account" ]; then
+    printf '%s/3am-single-account-setup-outputs.json' "${dir}"
   else
-    printf './%s handoff-paste' "${script}"
+    printf '%s/3am-org-setup-outputs.json' "${dir}"
   fi
 }
 
 # Print marked blocks for the public bootstrap-upload form.
 # Args: arn_only_json [external_id_value]
-# External ID block only for Pass B. Never injects eid into the JSON block
-# (form has a separate External ID field).
+# External ID block only for Pass B. Form accepts the whole paste (markers + JSON).
 frontdoor_print_handoff_paste_blocks () {
   local json="${1:-}"
   local eid="${2:-}"
@@ -122,13 +127,13 @@ frontdoor_print_handoff_paste_blocks () {
 
   pass_label="$(frontdoor_outputs_pass_label "${json}")"
 
-  echo "===== BEGIN OUTPUTS-JSON (paste into the form JSON field) ====="
+  echo "===== BEGIN OUTPUTS-JSON (copy everything below into the upload form) ====="
   printf '%s\n' "${json}"
   echo "===== END OUTPUTS-JSON ====="
 
   if [ "${pass_label}" = "Pass B" ]; then
     echo ""
-    echo "===== BEGIN EXTERNAL-ID (paste into the form External ID field) ====="
+    echo "===== BEGIN EXTERNAL-ID (included automatically when you paste the whole output) ====="
     if [ -n "${eid}" ]; then
       printf '%s\n' "${eid}"
     else
@@ -150,7 +155,7 @@ _frontdoor_upload_fail_msg () {
   local retry_cli paste_cli
 
   retry_cli="$(frontdoor_retry_upload_cli "${account_id}")"
-  paste_cli="$(frontdoor_handoff_paste_cli "${account_id}")"
+  paste_cli="$(frontdoor_handoff_paste_cli)"
 
   echo "WARN: Can't upload to AxelSpire directly - you can retry with:" >&2
   echo "WARN:   ${retry_cli}" >&2
@@ -158,9 +163,9 @@ _frontdoor_upload_fail_msg () {
   echo "WARN:   ${form_url}" >&2
   echo "WARN: First print the contents of the file here:" >&2
   echo "WARN:   ${paste_cli}" >&2
-  echo "WARN: and copy & paste it into the form above." >&2
+  echo "WARN: and copy & paste the whole output into the form above (account id comes from the JSON)." >&2
   if [ "${pass_label}" = "Pass B" ]; then
-    echo "WARN: Pass B: paste BOTH the OUTPUTS-JSON markers and the EXTERNAL-ID markers." >&2
+    echo "WARN: Pass B: paste the whole handoff-paste output (JSON + External ID markers)." >&2
   fi
   echo "WARN: Please contact us at ${support} if you need assistance." >&2
 }

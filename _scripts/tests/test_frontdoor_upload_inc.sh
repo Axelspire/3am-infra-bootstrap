@@ -35,14 +35,17 @@ grep -q "Can't upload to AxelSpire directly" /tmp/3am-fd-upload-test.err \
   || errors+=("missing soft-fail lead-in")
 grep -q './customer-org-setup.sh frontdoor-upload --aws-account-id 123456789012' /tmp/3am-fd-upload-test.err \
   || errors+=("soft-fail should show frontdoor-upload retry CLI")
-grep -q './customer-org-setup.sh handoff-paste --aws-account-id 123456789012' /tmp/3am-fd-upload-test.err \
+grep -q './customer-org-setup.sh handoff-paste' /tmp/3am-fd-upload-test.err \
   || errors+=("soft-fail should show handoff-paste CLI (not cat)")
+if grep -q 'handoff-paste --aws-account-id' /tmp/3am-fd-upload-test.err; then
+  errors+=("handoff-paste soft-fail CLI must not require --aws-account-id")
+fi
 grep -q "bootstrap-upload.html" /tmp/3am-fd-upload-test.err \
   || errors+=("soft-fail should point at bootstrap-upload.html")
 grep -q "3am-support@axelspire.com" /tmp/3am-fd-upload-test.err \
   || errors+=("soft-fail should point at 3am-support@axelspire.com")
-grep -q "EXTERNAL-ID markers" /tmp/3am-fd-upload-test.err \
-  || errors+=("Pass B soft-fail should mention EXTERNAL-ID markers")
+grep -qE 'EXTERNAL-ID|JSON \+ External ID|handoff-paste output' /tmp/3am-fd-upload-test.err \
+  || errors+=("Pass B soft-fail should mention External ID / handoff-paste paste")
 if grep -qE '\bcat\b' /tmp/3am-fd-upload-test.err; then
   errors+=("soft-fail must not tell the customer to cat the JSON file")
 fi
@@ -71,8 +74,10 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.48"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.48 (current)")
+  grep -q 'BOOTSTRAP_VERSION="0.2.49"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.49 (current)")
+  grep -q 'frontdoor_default_outputs_path\|3am-org-setup-outputs.json\|3am-single-account-setup-outputs.json' "${path}" \
+    || errors+=("${f}: handoff-paste should read on-disk outputs JSON")
   grep -q 'frontdoor_inject_external_id_for_upload' "${path}" \
     || errors+=("${f}: expected External ID inject into Frontdoor upload body")
   grep -q '_FRONDOOR_EID_FOR_UPLOAD' "${path}" \
