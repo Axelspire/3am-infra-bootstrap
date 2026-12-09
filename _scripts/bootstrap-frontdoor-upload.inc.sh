@@ -1,11 +1,14 @@
 # Copyright (c) 2026 Axelspire Inc. All rights reserved.
 # Proprietary. Unauthorized use prohibited. support3am@axelspire.com
 
-# bootstrap-frontdoor-upload.inc.sh — optional Pass A outputs-json upload to Frontdoor.
+# bootstrap-frontdoor-upload.inc.sh — optional outputs-json upload to Frontdoor.
 # Sourced by customer-org-setup.sh and single-account-setup.sh.
 #
 # Auth token = first 12 hex chars of sha256(AWS account id). Soft-fail only:
 # never abort outputs-json / apply if upload fails.
+#
+# Pass label: Pass B when phase5.deployment_role_arn is non-empty; else Pass A.
+# (Same endpoint; Frontdoor routes by JSON shape.)
 
 FRONDOOR_PASS_A_UPLOAD_URL_DEFAULT="${FRONDOOR_PASS_A_UPLOAD_URL_DEFAULT:-https://axelspire.com/dashboard/api/pass-a/upload}"
 
@@ -27,12 +30,33 @@ frontdoor_pass_a_upload_token () {
   return 1
 }
 
-_frontdoor_upload_fail_msg () {
-  echo "WARN: Can't upload the file to AxelSpire, copy&paste the outputs-json into the Frontdoor Pass A tab (File upload or paste)." >&2
+# Returns Pass B when phase5.deployment_role_arn is non-empty; else Pass A.
+frontdoor_outputs_pass_label () {
+  local json="${1:-}"
+  local role=""
+  if command -v jq >/dev/null 2>&1; then
+    role="$(printf '%s' "${json}" | jq -r '.phase5.deployment_role_arn // empty' 2>/dev/null || true)"
+  else
+    # Best-effort without jq (role ARN always contains :role/).
+    if printf '%s' "${json}" | grep -qE '"deployment_role_arn"[[:space:]]*:[[:space:]]*"arn:aws:iam::'; then
+      role="arn"
+    fi
+  fi
+  if [ -n "${role}" ] && [ "${role}" != "null" ]; then
+    printf 'Pass B'
+  else
+    printf 'Pass A'
+  fi
 }
 
-# Upload Pass A JSON to Frontdoor. Never exits non-zero for upload failure.
+_frontdoor_upload_fail_msg () {
+  local pass_label="${1:-Pass A}"
+  echo "WARN: Can't upload the file to AxelSpire, copy&paste the outputs-json into the Frontdoor ${pass_label} tab (File upload or paste)." >&2
+}
+
+# Upload outputs-json to Frontdoor. Never exits non-zero for upload failure.
 # Args: json_string account_id [upload_url]
+# Legacy name kept for callers in customer-org-setup / single-account-setup.
 maybe_upload_pass_a_outputs_to_frontdoor () {
   local json="${1:-}"
   local account_id="${2:-}"
@@ -41,21 +65,25 @@ maybe_upload_pass_a_outputs_to_frontdoor () {
   local out_file=""
   local err_file=""
   local http_code=""
+  local pass_label=""
+  local server_mode=""
+
+  pass_label="$(frontdoor_outputs_pass_label "${json}")"
 
   if [ -z "${url}" ]; then
     url="${FRONDOOR_PASS_A_UPLOAD_URL:-$FRONDOOR_PASS_A_UPLOAD_URL_DEFAULT}"
   fi
 
   if [ -z "${json}" ] || [ -z "${account_id}" ]; then
-    _frontdoor_upload_fail_msg
+    _frontdoor_upload_fail_msg "${pass_label}"
     return 0
   fi
   if ! command -v curl >/dev/null 2>&1; then
-    _frontdoor_upload_fail_msg
+    _frontdoor_upload_fail_msg "${pass_label}"
     return 0
   fi
   if ! token="$(frontdoor_pass_a_upload_token "${account_id}")"; then
-    _frontdoor_upload_fail_msg
+    _frontdoor_upload_fail_msg "${pass_label}"
     return 0
   fi
 
@@ -72,12 +100,33 @@ maybe_upload_pass_a_outputs_to_frontdoor () {
   )"
 
   if [[ "${http_code}" =~ ^2[0-9][0-9]$ ]]; then
-    echo "Uploaded Pass A outputs-json to AxelSpire Frontdoor (HTTP ${http_code})." >&2
+    # Prefer server mode when present (pass_a / pass_b).
+    if command -v jq >/dev/null 2>&1 && [ -s "${out_file}" ]; then
+      server_mode="$(jq -r '.mode // empty' "${out_file}" 2>/dev/null || true)"
+      if [ "${server_mode}" = "pass_b" ]; then
+        pass_label="Pass B"
+      elif [ "${server_mode}" = "pass_a" ]; then
+        pass_label="Pass A"
+      fi
+    fi
+    echo "Uploaded ${pass_label} outputs-json to AxelSpire Frontdoor (HTTP ${http_code})." >&2
+    if [ "${pass_label}" = "Pass A" ]; then
+      # Common after --from-handoff when Phase 5 did not actually apply.
+      local role_check=""
+      if command -v jq >/dev/null 2>&1; then
+        role_check="$(printf '%s' "${json}" | jq -r '.phase5.deployment_role_arn // empty' 2>/dev/null || true)"
+      fi
+      if [ -z "${role_check}" ] || [ "${role_check}" = "null" ]; then
+        if printf '%s' "${json}" | grep -q '"phase5"'; then
+          echo "WARN: phase5.deployment_role_arn is empty — Frontdoor stored this as Pass A. Re-run apply --from-handoff, then outputs-json --frontdoor-upload." >&2
+        fi
+      fi
+    fi
     rm -f "${out_file}" "${err_file}"
     return 0
   fi
 
-  _frontdoor_upload_fail_msg
+  _frontdoor_upload_fail_msg "${pass_label}"
   if [ -n "${http_code}" ] && [ "${http_code}" != "000" ]; then
     echo "WARN: Frontdoor upload HTTP ${http_code}." >&2
     if [ -s "${out_file}" ]; then
