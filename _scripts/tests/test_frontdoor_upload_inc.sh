@@ -77,8 +77,8 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.52"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.52 (current)")
+  grep -q 'BOOTSTRAP_VERSION="0.2.53"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.53 (current)")
   grep -q 'frontdoor_account_id_from_outputs_file' "${path}" \
     || errors+=("${f}: frontdoor-upload should seed account_id from on-disk outputs JSON")
   grep -q 'frontdoor_default_outputs_path\|3am-org-setup-outputs.json\|3am-single-account-setup-outputs.json' "${path}" \
@@ -145,6 +145,13 @@ grep -q 'bootstrap-upload.html' "${INC}" \
   || errors+=("soft-fail must point at bootstrap-upload.html form")
 if grep -qE 'cat \$HOME/3am-org-setup-outputs\.json' "${INC}"; then
   errors+=("include must not tell customers to cat \$HOME/3am-org-setup-outputs.json")
+fi
+grep -q 'FRONDOOR_UPLOAD_MAX_TIME:-30' "${INC}" \
+  || errors+=("default upload max-time should be 30s (5s was too short for CloudShell)")
+grep -q 'FRONDOOR_UPLOAD_CONNECT_TIMEOUT:-10' "${INC}" \
+  || errors+=("default upload connect-timeout should be 10s")
+if grep -qE -- '--max-time 5\b|--connect-timeout 5\b' "${INC}"; then
+  errors+=("upload include must not hard-code 5s curl timeouts")
 fi
 
 # Pass B upload inject: External ID rides POST body only.

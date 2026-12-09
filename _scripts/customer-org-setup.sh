@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.52"
+BOOTSTRAP_VERSION="0.2.53"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-09"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -506,7 +506,8 @@ Phase 5 tuning (defaults are correct for the standard AxelSpire setup):
                                 upload (still writes the local JSON file).
   --frontdoor-upload            With outputs-json: also POST to Frontdoor
                                 (same as the frontdoor-upload command).
-                                Soft-fail only (5s timeout).
+                                Soft-fail only (30s timeout by default;
+                                FRONDOOR_UPLOAD_MAX_TIME to override).
   --frontdoor-upload-url URL    Override upload endpoint (default:
                                 https://axelspire.com/dashboard/api/pass-a/upload).
 
