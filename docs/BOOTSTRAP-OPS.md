@@ -390,13 +390,23 @@ is not the normal path.
 
 ### Pass A — account / Phase 0 only (before the CI CMK exists)
 
-Run with `--skip-bootstrap` (no `--axelspire-artifact-kms-key-arn` needed):
+Run with `--skip-bootstrap` (no `--axelspire-artifact-kms-key-arn` needed).
+Bootstrap **≥ 0.2.48**: `apply` auto-uploads outputs-json to Frontdoor
+(soft-fail). Soft-fail → `frontdoor-upload`, or `handoff-paste` (marked
+blocks) into https://axelspire.com/dashboard/bootstrap-upload.html —
+do not `cat` the outputs file for the form.
 
 ```bash
 ./customer-org-setup.sh apply --skip-bootstrap \
   --customer-name "Acme Corp" --customer-id acme-corp \
   ...
-./customer-org-setup.sh outputs-json > "$HOME/3am-org-setup-outputs.json"
+# Soft-fail → retry upload only:
+# ./customer-org-setup.sh frontdoor-upload --aws-account-id <workload-12-digit>
+# Soft-fail → marked paste blocks for the browser form:
+# ./customer-org-setup.sh handoff-paste --aws-account-id <workload-12-digit>
+# Optional local ARN-only copy:
+./customer-org-setup.sh outputs-json --aws-account-id <workload-12-digit> \
+  > "$HOME/3am-org-setup-outputs.json"
 ```
 
 **a. Write the intake row** (stores Phase 0 fields + JSON; `phase5.*`
@@ -421,11 +431,19 @@ leaf (see `CUSTOMER-ONBOARDING-OPS.md` §6).
 ### Pass B — Phase 5 bootstrap (after the CI CMK exists)
 
 **Preferred (DEPLOY-33):** use the 32-hex handoff token from the READY
-CUSTOMER-PACK (script downloads locked identity + KMS ARN):
+CUSTOMER-PACK (script downloads locked identity + KMS ARN). Bootstrap
+**≥ 0.2.48**: `apply --from-handoff` auto-uploads Pass B JSON **and**
+External ID (POST body only). Soft-fail → `frontdoor-upload`, or
+`handoff-paste` (OUTPUTS-JSON + EXTERNAL-ID markers) into the public
+bootstrap-upload form.
 
 ```bash
 ./customer-org-setup.sh apply --skip-org --from-handoff <32-hex-token>
-./customer-org-setup.sh outputs-json > "$HOME/3am-org-setup-outputs.json"
+# Soft-fail → ./customer-org-setup.sh frontdoor-upload --aws-account-id <id>
+# Soft-fail → ./customer-org-setup.sh handoff-paste --aws-account-id <id>
+# Optional local ARN-only copy (never contains External ID value):
+./customer-org-setup.sh outputs-json --aws-account-id <workload-12-digit> \
+  > "$HOME/3am-org-setup-outputs.json"
 ```
 
 **Manual fallback:** re-run **full** `apply` (or `--skip-org` when Phase 0

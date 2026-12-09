@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.47"
+BOOTSTRAP_VERSION="0.2.48"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -394,6 +394,8 @@ Commands:
   frontdoor-upload Re-resolve and POST outputs-json to Frontdoor only
                    (retry after a soft-fail; same as outputs-json
                    --frontdoor-upload without printing JSON).
+  handoff-paste    Print marked outputs-json (+ External ID for Pass B)
+                   for the public bootstrap-upload form (copy/paste).
   help             Show this help.
 
 Required on first apply (subsequent runs reuse existing resources):
@@ -533,6 +535,9 @@ Examples:
 
   # Retry Frontdoor upload only (e.g. after soft-fail / no outbound HTTPS earlier)
   ./customer-org-setup.sh frontdoor-upload --aws-account-id 415571557053
+
+  # Soft-fail fallback: print marked blocks to paste into bootstrap-upload.html
+  ./customer-org-setup.sh handoff-paste --aws-account-id 415571557053
 
   # CI ingestion later (pin account id — do not rely on --account-name alone)
   ./customer-org-setup.sh outputs-json --aws-account-id 415571557053 > org-setup.json
@@ -2336,7 +2341,6 @@ do_apply () {
   if ${APPLY_AUTO_FRONDOOR_UPLOAD}; then
     log "== Frontdoor upload (auto; soft-fail) =="
     frontdoor_upload_current_outputs
-    log "If upload soft-failed above, retry: ${BOOTSTRAP_SCRIPT_NAME} frontdoor-upload --aws-account-id ${ACCOUNT_ID}"
   else
     log "Frontdoor upload skipped (--no-frontdoor-upload)."
   fi
@@ -2390,6 +2394,26 @@ do_frontdoor_upload () {
     die "frontdoor-upload: multi-account requires --account-email (or SSM /3am/bootstrap/account-email)"
   fi
   frontdoor_upload_current_outputs
+}
+
+# Print marked copy/paste blocks for the public bootstrap-upload form.
+# ARN-only JSON on disk/stdout elsewhere; External ID is a separate Pass B block.
+do_handoff_paste () {
+  local json eid=""
+  resolve_outputs
+  if [ -z "${PLATFORM_ADMIN_USER}" ] || [ -z "${BREAKGLASS_USER}" ]; then
+    die "handoff-paste: platform_admin_user / breakglass_user empty (Pass A used --skip-bootstrap before 0.2.32, or SSM missing). Re-run with --platform-admin-user / --breakglass-user / --account-email, or re-apply Pass A with script >= 0.2.32."
+  fi
+  if [ -z "${ACCOUNT_EMAIL}" ]; then
+    die "handoff-paste: multi-account requires --account-email (or SSM /3am/bootstrap/account-email)"
+  fi
+  json="$(print_outputs_json)"
+  eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
+  if declare -F frontdoor_print_handoff_paste_blocks >/dev/null 2>&1; then
+    frontdoor_print_handoff_paste_blocks "${json}" "${eid}"
+  else
+    printf '%s\n' "${json}"
+  fi
 }
 
 # Persist Pass A identity into the child account SSM so outputs-json /
@@ -2911,6 +2935,7 @@ main () {
     outputs)           do_outputs ;;
     outputs-json)      do_outputs_json ;;
     frontdoor-upload)  do_frontdoor_upload ;;
+    handoff-paste)     do_handoff_paste ;;
     *) usage; die "unknown command: ${COMMAND}" ;;
   esac
 }
