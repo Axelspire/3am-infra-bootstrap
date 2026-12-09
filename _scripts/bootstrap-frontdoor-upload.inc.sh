@@ -217,11 +217,22 @@ maybe_upload_pass_a_outputs_to_frontdoor () {
     return 0
   fi
 
+  # 5s was too tight: CloudShell → Pages TLS often needs >5s, and Pass B
+  # upload waits on server-side CI mirror dispatch before responding.
+  # Override: FRONDOOR_UPLOAD_CONNECT_TIMEOUT / FRONDOOR_UPLOAD_MAX_TIME.
+  local connect_timeout="${FRONDOOR_UPLOAD_CONNECT_TIMEOUT:-10}"
+  local max_time="${FRONDOOR_UPLOAD_MAX_TIME:-30}"
+  [[ "${connect_timeout}" =~ ^[0-9]+$ ]] || connect_timeout=10
+  [[ "${max_time}" =~ ^[0-9]+$ ]] || max_time=30
+  if [ "${max_time}" -lt "${connect_timeout}" ]; then
+    max_time="${connect_timeout}"
+  fi
+
   out_file="$(mktemp)"
   err_file="$(mktemp)"
   http_code="$(
     curl -sS -o "${out_file}" -w '%{http_code}' \
-      --connect-timeout 5 --max-time 5 \
+      --connect-timeout "${connect_timeout}" --max-time "${max_time}" \
       -X POST "${url}" \
       -H "authorization: Bearer ${token}" \
       -H 'content-type: application/json' \
