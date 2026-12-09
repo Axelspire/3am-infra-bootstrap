@@ -49,6 +49,40 @@ frontdoor_outputs_pass_label () {
   fi
 }
 
+# Inject phase5.external_id_value into a Pass B upload body only.
+# Stdout / on-disk outputs-json stay ARN-only; the secret rides the HTTPS POST.
+# Args: json_string [external_id_value]
+# Prints JSON (original on any soft-fail). Never exits non-zero.
+frontdoor_inject_external_id_for_upload () {
+  local json="${1:-}"
+  local eid="${2:-}"
+  local role=""
+  local out=""
+
+  if [ -z "${json}" ] || [ -z "${eid}" ]; then
+    printf '%s' "${json}"
+    return 0
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "WARN: jq missing — Frontdoor upload will omit External ID value (ARN-only JSON)." >&2
+    printf '%s' "${json}"
+    return 0
+  fi
+  role="$(printf '%s' "${json}" | jq -r '.phase5.deployment_role_arn // empty' 2>/dev/null || true)"
+  if [ -z "${role}" ] || [ "${role}" = "null" ]; then
+    printf '%s' "${json}"
+    return 0
+  fi
+  out="$(printf '%s' "${json}" | jq --arg eid "${eid}" \
+    '.phase5.external_id_value = $eid' 2>/dev/null || true)"
+  if [ -z "${out}" ]; then
+    echo "WARN: could not inject External ID into Frontdoor upload body." >&2
+    printf '%s' "${json}"
+    return 0
+  fi
+  printf '%s' "${out}"
+}
+
 _frontdoor_upload_fail_msg () {
   local pass_label="${1:-Pass A}"
   echo "WARN: Can't upload the file to AxelSpire, copy&paste the outputs-json into the Frontdoor ${pass_label} tab (File upload or paste)." >&2
