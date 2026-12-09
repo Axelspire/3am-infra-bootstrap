@@ -81,11 +81,11 @@ echo "$out" | grep -q "not found in this Organization" || die "missing not-found
 echo "$out" | grep -q "describe-account" || die "missing diagnostic hint: $out"
 pass "missing pin fails with describe-account diagnostics"
 
-grep -q 'BOOTSTRAP_VERSION="0.2.34"' "${SCRIPT}" \
-  || die "customer-org-setup.sh not bumped to 0.2.34"
-grep -q 'BOOTSTRAP_VERSION="0.2.34"' "${ROOT}/_scripts/single-account-setup.sh" \
-  || die "single-account-setup.sh not bumped to 0.2.34"
+grep -q 'BOOTSTRAP_VERSION="1.0.0"' "${SCRIPT}" \
+  || die "customer-org-setup.sh not bumped to 1.0.0"
+grep -q 'BOOTSTRAP_VERSION="1.0.0"' "${ROOT}/_scripts/single-account-setup.sh" \
+  || die "single-account-setup.sh not bumped to 1.0.0"
 grep -q 'org_describe_account' "${SCRIPT}" || die "missing org_describe_account helper"
-pass "BOOTSTRAP_VERSION 0.2.34 + describe-account pin"
+pass "BOOTSTRAP_VERSION 1.0.0 + describe-account pin"
 
 echo "ALL PASS"
