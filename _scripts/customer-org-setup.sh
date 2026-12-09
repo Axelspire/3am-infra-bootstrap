@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.49"
+BOOTSTRAP_VERSION="0.2.50"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -2397,11 +2397,47 @@ do_frontdoor_upload () {
   frontdoor_upload_current_outputs
 }
 
+# Soft assume for handoff-paste only — never die (markers must still print).
+# Returns 0 with child creds exported; caller must restore_mgmt_creds.
+_handoff_paste_soft_assume () {
+  local account=$1 role=${2:-${ORG_ACCESS_ROLE_NAME}} creds partition
+  partition="${PARTITION:-}"
+  if [ -z "${partition}" ] || [ "${partition}" = "None" ]; then
+    partition="$(aws sts get-caller-identity --query Arn --output text 2>/dev/null | cut -d: -f2 || true)"
+  fi
+  [ -n "${partition}" ] || partition="aws"
+  PARTITION="${partition}"
+  creds="$(aws sts assume-role \
+    --role-arn "arn:${partition}:iam::${account}:role/${role}" \
+    --role-session-name "handoff-paste-eid" \
+    --duration-seconds 900 \
+    --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' \
+    --output text 2>/dev/null)" || return 1
+  [ -n "${creds}" ] || return 1
+  _SAVED_AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-}"
+  _SAVED_AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-}"
+  _SAVED_AWS_SESSION_TOKEN="${AWS_SESSION_TOKEN:-}"
+  if [ -n "${AWS_REGION+x}" ]; then
+    _SAVED_AWS_REGION="${AWS_REGION}"
+    _SAVED_AWS_REGION_SET=true
+  else
+    _SAVED_AWS_REGION=""
+    _SAVED_AWS_REGION_SET=false
+  fi
+  local AKI SAK STK
+  read -r AKI SAK STK <<<"${creds}"
+  export AWS_ACCESS_KEY_ID="${AKI}"
+  export AWS_SECRET_ACCESS_KEY="${SAK}"
+  export AWS_SESSION_TOKEN="${STK}"
+  _HAVE_ASSUMED=true
+  return 0
+}
+
 # Print marked copy/paste blocks for the public bootstrap-upload form.
-# KISS: read the on-disk apply outputs (account_id is already in the JSON).
-# No --aws-account-id required. Optionally assume into the child to fetch External ID.
+# KISS: emit OUTPUTS-JSON markers immediately from on-disk file, then best-effort
+# External ID (soft assume — never die; assume_workload_creds would abort paste).
 do_handoff_paste () {
-  local path json eid="" account_id="" role="" region=""
+  local path json eid="" account_id="" role="" region="" pass_label="Pass A"
   if declare -F frontdoor_default_outputs_path >/dev/null 2>&1; then
     path="$(frontdoor_default_outputs_path)"
   else
@@ -2414,32 +2450,47 @@ do_handoff_paste () {
   account_id="$(jq -r '.account_id // empty' <<<"${json}")"
   role="$(jq -r '.phase5.deployment_role_arn // empty' <<<"${json}")"
   region="$(jq -r '.region // .deployment_region // empty' <<<"${json}")"
+  if [ -n "${role}" ] && [ "${role}" != "null" ]; then
+    pass_label="Pass B"
+  fi
 
-  # Pass B: best-effort External ID from workload Secrets Manager (account from JSON).
-  if [ -n "${role}" ] && [ "${role}" != "null" ] && [[ "${account_id}" =~ ^[0-9]{12}$ ]]; then
-    eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
-    if [ -z "${eid}" ] && declare -F assume_workload_creds >/dev/null 2>&1; then
-      if [ -n "${region}" ] && [ "${region}" != "null" ]; then
-        export AWS_REGION="${region}"
+  # JSON first — never blocked by STS / Secrets Manager.
+  echo "===== BEGIN OUTPUTS-JSON (copy everything below into the upload form) ====="
+  printf '%s\n' "${json}"
+  echo "===== END OUTPUTS-JSON ====="
+
+  if [ "${pass_label}" != "Pass B" ]; then
+    return 0
+  fi
+
+  eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
+  if [ -z "${eid}" ] && [[ "${account_id}" =~ ^[0-9]{12}$ ]]; then
+    if [ -n "${region}" ] && [ "${region}" != "null" ]; then
+      export AWS_REGION="${region}"
+      DEPLOYMENT_REGION="${region}"
+    fi
+    if _handoff_paste_soft_assume "${account_id}" "${ORG_ACCESS_ROLE_NAME}"; then
+      EXTERNAL_ID_SECRET_ARN="$(aws secretsmanager describe-secret \
+        --secret-id "${EXTERNAL_ID_SECRET_NAME}" \
+        --query 'ARN' --output text 2>/dev/null || true)"
+      [ "${EXTERNAL_ID_SECRET_ARN}" = "None" ] && EXTERNAL_ID_SECRET_ARN=""
+      if [ -n "${EXTERNAL_ID_SECRET_ARN}" ] && declare -F phase5_read_external_id_value >/dev/null 2>&1; then
+        eid="$(phase5_read_external_id_value 2>/dev/null || true)"
       fi
-      if assume_workload_creds "${account_id}" "${ORG_ACCESS_ROLE_NAME}" 2>/dev/null; then
-        EXTERNAL_ID_SECRET_ARN="$(aws secretsmanager describe-secret \
-          --secret-id "${EXTERNAL_ID_SECRET_NAME}" \
-          --query 'ARN' --output text 2>/dev/null || true)"
-        [ "${EXTERNAL_ID_SECRET_ARN}" = "None" ] && EXTERNAL_ID_SECRET_ARN=""
-        if [ -n "${EXTERNAL_ID_SECRET_ARN}" ] && declare -F phase5_read_external_id_value >/dev/null 2>&1; then
-          eid="$(phase5_read_external_id_value 2>/dev/null || true)"
-        fi
-        restore_mgmt_creds 2>/dev/null || true
-      fi
+      restore_mgmt_creds 2>/dev/null || true
     fi
   fi
 
-  if declare -F frontdoor_print_handoff_paste_blocks >/dev/null 2>&1; then
-    frontdoor_print_handoff_paste_blocks "${json}" "${eid}"
+  echo ""
+  echo "===== BEGIN EXTERNAL-ID (included automatically when you paste the whole output) ====="
+  if [ -n "${eid}" ]; then
+    printf '%s\n' "${eid}"
   else
-    printf '%s\n' "${json}"
+    echo "# ERROR: External ID unavailable in this session."
+    echo "# Read it in the workload account:"
+    echo "#   aws secretsmanager get-secret-value --secret-id /3am/license/external-id --query SecretString --output text"
   fi
+  echo "===== END EXTERNAL-ID ====="
 }
 
 # Persist Pass A identity into the child account SSM so outputs-json /

@@ -74,10 +74,26 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.49"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.49 (current)")
+  grep -q 'BOOTSTRAP_VERSION="0.2.50"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.50 (current)")
   grep -q 'frontdoor_default_outputs_path\|3am-org-setup-outputs.json\|3am-single-account-setup-outputs.json' "${path}" \
     || errors+=("${f}: handoff-paste should read on-disk outputs JSON")
+  if [ "${f}" = "customer-org-setup.sh" ]; then
+    grep -q '_handoff_paste_soft_assume' "${path}" \
+      || errors+=("${f}: handoff-paste must soft-assume (never die via assume_workload_creds)")
+    # Must not call die-capable assume_workload_creds for paste eid fetch.
+    python3 - "${path}" <<'PY' || errors+=("${f}: do_handoff_paste must not call assume_workload_creds")
+import pathlib, sys
+text = pathlib.Path(sys.argv[1]).read_text()
+start = text.find("\ndo_handoff_paste ()")
+end = text.find("\nphase0_persist_identity_ssm ()", start)
+block = text[start:end] if start >= 0 and end > start else ""
+if "assume_workload_creds" in block:
+    raise SystemExit(1)
+if "_handoff_paste_soft_assume" not in block:
+    raise SystemExit(1)
+PY
+  fi
   grep -q 'frontdoor_inject_external_id_for_upload' "${path}" \
     || errors+=("${f}: expected External ID inject into Frontdoor upload body")
   grep -q '_FRONDOOR_EID_FOR_UPLOAD' "${path}" \
