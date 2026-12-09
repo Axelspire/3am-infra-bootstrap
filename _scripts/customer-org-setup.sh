@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.42"
+BOOTSTRAP_VERSION="0.2.43"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -56,7 +56,7 @@ elif command -v curl >/dev/null 2>&1; then
 fi
 unset _bootstrap_dns_dir _bootstrap_dns_inc
 
-# Optional Pass A outputs-json upload to Frontdoor (--frontdoor-upload).
+# Optional Pass A / Pass B outputs-json upload to Frontdoor (--frontdoor-upload).
 _bootstrap_fd_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "${_bootstrap_fd_dir}/bootstrap-frontdoor-upload.inc.sh" ]]; then
   # shellcheck source=bootstrap-frontdoor-upload.inc.sh
