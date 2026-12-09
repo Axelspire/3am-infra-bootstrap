@@ -22,21 +22,48 @@ pass_b_json='{"account_id":"123456789012","phase5":{"deployment_role_arn":"arn:a
 [[ "$(frontdoor_outputs_pass_label "${pass_b_json}")" == "Pass B" ]] \
   || errors+=("expected Pass B label for non-empty deployment_role_arn")
 
-# Soft-fail: bogus URL must not exit non-zero
+# Soft-fail: bogus URL must not exit non-zero; CLI lines use BOOTSTRAP_* names.
+BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
+BOOTSTRAP_VARIANT="multi-account"
 set +e
 maybe_upload_pass_a_outputs_to_frontdoor "${pass_b_json}" '123456789012' \
   'https://127.0.0.1:1/nope' >/tmp/3am-fd-upload-test.out 2>/tmp/3am-fd-upload-test.err
 rc=$?
 set -e
 [[ "${rc}" -eq 0 ]] || errors+=("upload soft-fail returned ${rc}")
-grep -q "Can't upload to AxelSpire Frontdoor" /tmp/3am-fd-upload-test.err \
-  || errors+=("missing soft-fail message")
-grep -q "Hand over securely to AxelSpire" /tmp/3am-fd-upload-test.err \
-  || errors+=("soft-fail should tell customer to hand over securely")
-grep -q "Pass B" /tmp/3am-fd-upload-test.err \
-  || errors+=("soft-fail should mention Pass B for Pass B-shaped JSON")
+grep -q "Can't upload to AxelSpire directly" /tmp/3am-fd-upload-test.err \
+  || errors+=("missing soft-fail lead-in")
+grep -q './customer-org-setup.sh frontdoor-upload --aws-account-id 123456789012' /tmp/3am-fd-upload-test.err \
+  || errors+=("soft-fail should show frontdoor-upload retry CLI")
+grep -q './customer-org-setup.sh handoff-paste --aws-account-id 123456789012' /tmp/3am-fd-upload-test.err \
+  || errors+=("soft-fail should show handoff-paste CLI (not cat)")
 grep -q "bootstrap-upload.html" /tmp/3am-fd-upload-test.err \
   || errors+=("soft-fail should point at bootstrap-upload.html")
+grep -q "3am-support@axelspire.com" /tmp/3am-fd-upload-test.err \
+  || errors+=("soft-fail should point at 3am-support@axelspire.com")
+grep -q "EXTERNAL-ID markers" /tmp/3am-fd-upload-test.err \
+  || errors+=("Pass B soft-fail should mention EXTERNAL-ID markers")
+if grep -qE '\bcat\b' /tmp/3am-fd-upload-test.err; then
+  errors+=("soft-fail must not tell the customer to cat the JSON file")
+fi
+
+# handoff-paste markers: Pass A = JSON only; Pass B = JSON + External ID.
+pass_a_paste="$(frontdoor_print_handoff_paste_blocks "${pass_a_json}" '')"
+printf '%s\n' "${pass_a_paste}" | grep -q 'BEGIN OUTPUTS-JSON' \
+  || errors+=("Pass A handoff-paste missing OUTPUTS-JSON begin marker")
+printf '%s\n' "${pass_a_paste}" | grep -q 'END OUTPUTS-JSON' \
+  || errors+=("Pass A handoff-paste missing OUTPUTS-JSON end marker")
+if printf '%s\n' "${pass_a_paste}" | grep -q 'EXTERNAL-ID'; then
+  errors+=("Pass A handoff-paste must not print EXTERNAL-ID block")
+fi
+pass_b_paste="$(frontdoor_print_handoff_paste_blocks "${pass_b_json}" 'secret-external-id-value')"
+printf '%s\n' "${pass_b_paste}" | grep -q 'BEGIN EXTERNAL-ID' \
+  || errors+=("Pass B handoff-paste missing EXTERNAL-ID begin marker")
+printf '%s\n' "${pass_b_paste}" | grep -q 'secret-external-id-value' \
+  || errors+=("Pass B handoff-paste should print External ID between markers")
+if printf '%s\n' "${pass_b_paste}" | grep -q 'external_id_value'; then
+  errors+=("handoff-paste JSON block must stay ARN-only (no external_id_value)")
+fi
 
 for f in customer-org-setup.sh single-account-setup.sh; do
   path="${REPO_ROOT}/_scripts/${f}"
@@ -44,8 +71,8 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.47"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.47 (current)")
+  grep -q 'BOOTSTRAP_VERSION="0.2.48"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.48 (current)")
   grep -q 'frontdoor_inject_external_id_for_upload' "${path}" \
     || errors+=("${f}: expected External ID inject into Frontdoor upload body")
   grep -q '_FRONDOOR_EID_FOR_UPLOAD' "${path}" \
@@ -54,6 +81,8 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: expected shared Frontdoor upload helper")
   grep -q 'do_frontdoor_upload' "${path}" \
     || errors+=("${f}: expected frontdoor-upload command")
+  grep -q 'do_handoff_paste' "${path}" \
+    || errors+=("${f}: expected handoff-paste command")
   grep -q -- '--no-frontdoor-upload' "${path}" \
     || errors+=("${f}: expected --no-frontdoor-upload flag")
   grep -q 'APPLY_AUTO_FRONDOOR_UPLOAD' "${path}" \
@@ -77,10 +106,17 @@ PY
 
 grep -q 'Uploaded ${pass_label} outputs-json' "${INC}" \
   || errors+=("upload success message should use pass_label (not hard-coded Pass A)")
-grep -q 'Hand over securely to AxelSpire' "${INC}" \
-  || errors+=("soft-fail must tell customer to hand over outputs-json (+ External ID for Pass B)")
+grep -q 'handoff-paste' "${INC}" \
+  || errors+=("soft-fail include must advertise handoff-paste")
+grep -q 'BEGIN OUTPUTS-JSON' "${INC}" \
+  || errors+=("include must define OUTPUTS-JSON paste markers")
+grep -q 'BEGIN EXTERNAL-ID' "${INC}" \
+  || errors+=("include must define EXTERNAL-ID paste markers")
 grep -q 'bootstrap-upload.html' "${INC}" \
   || errors+=("soft-fail must point at bootstrap-upload.html form")
+if grep -qE 'cat \$HOME/3am-org-setup-outputs\.json' "${INC}"; then
+  errors+=("include must not tell customers to cat \$HOME/3am-org-setup-outputs.json")
+fi
 
 # Pass B upload inject: External ID rides POST body only.
 injected="$(frontdoor_inject_external_id_for_upload "${pass_b_json}" 'secret-external-id-value')"

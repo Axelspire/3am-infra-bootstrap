@@ -23,7 +23,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.47"
+BOOTSTRAP_VERSION="0.2.48"
 BOOTSTRAP_VARIANT="single-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="single-account-setup.sh"
@@ -390,6 +390,8 @@ Commands:
   frontdoor-upload Re-resolve and POST outputs-json to Frontdoor only
                    (retry after a soft-fail; same as outputs-json
                    --frontdoor-upload without printing JSON).
+  handoff-paste    Print marked outputs-json (+ External ID for Pass B)
+                   for the public bootstrap-upload form (copy/paste).
   help             Show this help.
 
 Required on first apply (subsequent runs reuse existing resources):
@@ -521,6 +523,9 @@ Examples:
   # Retry Frontdoor upload only (e.g. after soft-fail)
   ./single-account-setup.sh frontdoor-upload
 
+  # Soft-fail fallback: print marked blocks to paste into bootstrap-upload.html
+  ./single-account-setup.sh handoff-paste
+
   # CI ingestion later
   ./single-account-setup.sh outputs-json > single-account-setup.json
 USAGE
@@ -531,7 +536,7 @@ USAGE
 # ---------------------------------------------------------------------------
 parse_args () {
   case "${1:-apply}" in
-    apply|preflight|outputs|outputs-json|frontdoor-upload|help|-h|--help)
+    apply|preflight|outputs|outputs-json|frontdoor-upload|handoff-paste|help|-h|--help)
       COMMAND="${1:-apply}"; shift || true ;;
   esac
   while [ $# -gt 0 ]; do
@@ -2098,7 +2103,6 @@ do_apply () {
   if ${APPLY_AUTO_FRONDOOR_UPLOAD}; then
     log "== Frontdoor upload (auto; soft-fail) =="
     frontdoor_upload_current_outputs
-    log "If upload soft-failed above, retry: ${BOOTSTRAP_SCRIPT_NAME} frontdoor-upload"
   else
     log "Frontdoor upload skipped (--no-frontdoor-upload)."
   fi
@@ -2148,6 +2152,23 @@ do_frontdoor_upload () {
     die "frontdoor-upload: platform_admin_user / breakglass_user empty (Pass A used --skip-bootstrap before 0.2.32, or SSM missing). Re-run with --platform-admin-user / --breakglass-user."
   fi
   frontdoor_upload_current_outputs
+}
+
+# Print marked copy/paste blocks for the public bootstrap-upload form.
+# ARN-only JSON elsewhere; External ID is a separate Pass B block.
+do_handoff_paste () {
+  local json eid=""
+  resolve_outputs
+  if [ -z "${PLATFORM_ADMIN_USER}" ] || [ -z "${BREAKGLASS_USER}" ]; then
+    die "handoff-paste: platform_admin_user / breakglass_user empty (Pass A used --skip-bootstrap before 0.2.32, or SSM missing). Re-run with --platform-admin-user / --breakglass-user."
+  fi
+  json="$(print_outputs_json)"
+  eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
+  if declare -F frontdoor_print_handoff_paste_blocks >/dev/null 2>&1; then
+    frontdoor_print_handoff_paste_blocks "${json}" "${eid}"
+  else
+    printf '%s\n' "${json}"
+  fi
 }
 
 # Persist Pass A identity into account SSM when Phase 5 is skipped.
@@ -2551,6 +2572,7 @@ main () {
     outputs)           do_outputs ;;
     outputs-json)      do_outputs_json ;;
     frontdoor-upload)  do_frontdoor_upload ;;
+    handoff-paste)     do_handoff_paste ;;
     *) usage; die "unknown command: ${COMMAND}" ;;
   esac
 }

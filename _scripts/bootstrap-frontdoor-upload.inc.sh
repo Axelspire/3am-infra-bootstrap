@@ -6,8 +6,9 @@
 #
 # Default: apply auto-uploads after writing outputs JSON. Retry with the
 # `frontdoor-upload` command (or `outputs-json --frontdoor-upload`).
-# Auth token = first 12 hex chars of sha256(AWS account id). Soft-fail only:
-# never abort outputs-json / apply if upload fails.
+# Soft-fail: never abort outputs-json / apply if upload fails — print
+# retry + `handoff-paste` (marked copy/paste for the public form).
+# Auth token = first 12 hex chars of sha256(AWS account id).
 #
 # Pass label: Pass B when phase5.deployment_role_arn is non-empty; else Pass A.
 # (Same endpoint; Frontdoor routes by JSON shape.)
@@ -15,6 +16,7 @@
 FRONDOOR_PASS_A_UPLOAD_URL_DEFAULT="${FRONDOOR_PASS_A_UPLOAD_URL_DEFAULT:-https://axelspire.com/dashboard/api/pass-a/upload}"
 # Browser form (no SSO): paste/upload outputs-json + External ID when CloudShell upload fails.
 FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT="${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT:-https://axelspire.com/dashboard/bootstrap-upload.html}"
+FRONDOOR_SUPPORT_EMAIL_DEFAULT="${FRONDOOR_SUPPORT_EMAIL_DEFAULT:-3am-support@axelspire.com}"
 
 frontdoor_pass_a_upload_token () {
   local account_id="${1:-}"
@@ -87,22 +89,80 @@ frontdoor_inject_external_id_for_upload () {
   printf '%s' "${out}"
 }
 
+# Retry / handoff-paste CLI lines for soft-fail guidance.
+# Uses BOOTSTRAP_SCRIPT_NAME + BOOTSTRAP_VARIANT when set by the sourcing script.
+frontdoor_retry_upload_cli () {
+  local account_id="${1:-}"
+  local script="${BOOTSTRAP_SCRIPT_NAME:-setup.sh}"
+  if [ "${BOOTSTRAP_VARIANT:-}" = "multi-account" ] && [[ "${account_id}" =~ ^[0-9]{12}$ ]]; then
+    printf './%s frontdoor-upload --aws-account-id %s' "${script}" "${account_id}"
+  else
+    printf './%s frontdoor-upload' "${script}"
+  fi
+}
+
+frontdoor_handoff_paste_cli () {
+  local account_id="${1:-}"
+  local script="${BOOTSTRAP_SCRIPT_NAME:-setup.sh}"
+  if [ "${BOOTSTRAP_VARIANT:-}" = "multi-account" ] && [[ "${account_id}" =~ ^[0-9]{12}$ ]]; then
+    printf './%s handoff-paste --aws-account-id %s' "${script}" "${account_id}"
+  else
+    printf './%s handoff-paste' "${script}"
+  fi
+}
+
+# Print marked blocks for the public bootstrap-upload form.
+# Args: arn_only_json [external_id_value]
+# External ID block only for Pass B. Never injects eid into the JSON block
+# (form has a separate External ID field).
+frontdoor_print_handoff_paste_blocks () {
+  local json="${1:-}"
+  local eid="${2:-}"
+  local pass_label=""
+
+  pass_label="$(frontdoor_outputs_pass_label "${json}")"
+
+  echo "===== BEGIN OUTPUTS-JSON (paste into the form JSON field) ====="
+  printf '%s\n' "${json}"
+  echo "===== END OUTPUTS-JSON ====="
+
+  if [ "${pass_label}" = "Pass B" ]; then
+    echo ""
+    echo "===== BEGIN EXTERNAL-ID (paste into the form External ID field) ====="
+    if [ -n "${eid}" ]; then
+      printf '%s\n' "${eid}"
+    else
+      echo "# ERROR: External ID unavailable in this session."
+      echo "# Read it in the workload account:"
+      echo "#   aws secretsmanager get-secret-value --secret-id /3am/license/external-id --query SecretString --output text"
+    fi
+    echo "===== END EXTERNAL-ID ====="
+  fi
+}
+
+# Soft-fail guidance after upload failure (Dan / customer CloudShell copy).
+# Args: pass_label [account_id]
 _frontdoor_upload_fail_msg () {
   local pass_label="${1:-Pass A}"
+  local account_id="${2:-}"
   local form_url="${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL:-$FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT}"
-  echo "WARN: Can't upload to AxelSpire Frontdoor (${pass_label})." >&2
-  echo "WARN: Hand over securely to AxelSpire:" >&2
-  echo "WARN:   1) the outputs-json file written above (ARN-only — safe to attach)," >&2
-  if [ "${pass_label}" = "Pass B" ]; then
-    echo "WARN:   2) the External ID value from workload Secrets Manager" >&2
-    echo "WARN:      (/3am/license/external-id) — treat as a secret; do not put it in email/chat cleartext." >&2
-    echo "WARN: Or upload both yourself (no SSO) at:" >&2
-  else
-    echo "WARN:   2) (Pass A only needs the JSON — External ID comes after Pass B.)" >&2
-    echo "WARN: Or upload the JSON yourself (no SSO) at:" >&2
-  fi
+  local support="${FRONDOOR_SUPPORT_EMAIL:-$FRONDOOR_SUPPORT_EMAIL_DEFAULT}"
+  local retry_cli paste_cli
+
+  retry_cli="$(frontdoor_retry_upload_cli "${account_id}")"
+  paste_cli="$(frontdoor_handoff_paste_cli "${account_id}")"
+
+  echo "WARN: Can't upload to AxelSpire directly - you can retry with:" >&2
+  echo "WARN:   ${retry_cli}" >&2
+  echo "WARN: Alternatively, you can upload output file using this form:" >&2
   echo "WARN:   ${form_url}" >&2
-  echo "WARN: Ops fallback: paste into the Frontdoor ${pass_label} tab after receiving the hand-off." >&2
+  echo "WARN: First print the contents of the file here:" >&2
+  echo "WARN:   ${paste_cli}" >&2
+  echo "WARN: and copy & paste it into the form above." >&2
+  if [ "${pass_label}" = "Pass B" ]; then
+    echo "WARN: Pass B: paste BOTH the OUTPUTS-JSON markers and the EXTERNAL-ID markers." >&2
+  fi
+  echo "WARN: Please contact us at ${support} if you need assistance." >&2
 }
 
 # Upload outputs-json to Frontdoor. Never exits non-zero for upload failure.
@@ -126,15 +186,15 @@ maybe_upload_pass_a_outputs_to_frontdoor () {
   fi
 
   if [ -z "${json}" ] || [ -z "${account_id}" ]; then
-    _frontdoor_upload_fail_msg "${pass_label}"
+    _frontdoor_upload_fail_msg "${pass_label}" "${account_id}"
     return 0
   fi
   if ! command -v curl >/dev/null 2>&1; then
-    _frontdoor_upload_fail_msg "${pass_label}"
+    _frontdoor_upload_fail_msg "${pass_label}" "${account_id}"
     return 0
   fi
   if ! token="$(frontdoor_pass_a_upload_token "${account_id}")"; then
-    _frontdoor_upload_fail_msg "${pass_label}"
+    _frontdoor_upload_fail_msg "${pass_label}" "${account_id}"
     return 0
   fi
 
@@ -177,7 +237,7 @@ maybe_upload_pass_a_outputs_to_frontdoor () {
     return 0
   fi
 
-  _frontdoor_upload_fail_msg "${pass_label}"
+  _frontdoor_upload_fail_msg "${pass_label}" "${account_id}"
   if [ -n "${http_code}" ] && [ "${http_code}" != "000" ]; then
     echo "WARN: Frontdoor upload HTTP ${http_code}." >&2
     if [ -s "${out_file}" ]; then
