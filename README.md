@@ -436,7 +436,10 @@ The **external-ID secret value** is intentionally not printed in
 `outputs-json --frontdoor-upload` (0.2.44+) injects
 `phase5.external_id_value` into the HTTPS POST body only; Frontdoor
 holds it briefly, ops Mirrors to CI Secrets Manager, then purges the
-temporary copy. OOB paste remains the fallback. To read it manually:
+temporary copy. If upload fails (no internet), hand over the JSON file
+**and** the External ID securely — or use the no-SSO browser form at
+`https://axelspire.com/dashboard/admin/bootstrap-upload.html`. To read
+the secret manually:
 
 ```sh
 # Single-account: read directly from the current account.

@@ -11,6 +11,8 @@
 # (Same endpoint; Frontdoor routes by JSON shape.)
 
 FRONDOOR_PASS_A_UPLOAD_URL_DEFAULT="${FRONDOOR_PASS_A_UPLOAD_URL_DEFAULT:-https://axelspire.com/dashboard/api/pass-a/upload}"
+# Browser form (no SSO): paste/upload outputs-json + External ID when CloudShell upload fails.
+FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT="${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT:-https://axelspire.com/dashboard/admin/bootstrap-upload.html}"
 
 frontdoor_pass_a_upload_token () {
   local account_id="${1:-}"
@@ -85,7 +87,20 @@ frontdoor_inject_external_id_for_upload () {
 
 _frontdoor_upload_fail_msg () {
   local pass_label="${1:-Pass A}"
-  echo "WARN: Can't upload the file to AxelSpire, copy&paste the outputs-json into the Frontdoor ${pass_label} tab (File upload or paste)." >&2
+  local form_url="${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL:-$FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT}"
+  echo "WARN: Can't upload to AxelSpire Frontdoor (${pass_label})." >&2
+  echo "WARN: Hand over securely to AxelSpire:" >&2
+  echo "WARN:   1) the outputs-json file written above (ARN-only — safe to attach)," >&2
+  if [ "${pass_label}" = "Pass B" ]; then
+    echo "WARN:   2) the External ID value from workload Secrets Manager" >&2
+    echo "WARN:      (/3am/license/external-id) — treat as a secret; do not put it in email/chat cleartext." >&2
+    echo "WARN: Or upload both yourself (no SSO) at:" >&2
+  else
+    echo "WARN:   2) (Pass A only needs the JSON — External ID comes after Pass B.)" >&2
+    echo "WARN: Or upload the JSON yourself (no SSO) at:" >&2
+  fi
+  echo "WARN:   ${form_url}" >&2
+  echo "WARN: Ops fallback: paste into the Frontdoor ${pass_label} tab after receiving the hand-off." >&2
 }
 
 # Upload outputs-json to Frontdoor. Never exits non-zero for upload failure.
