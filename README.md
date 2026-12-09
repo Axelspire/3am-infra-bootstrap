@@ -432,12 +432,14 @@ needs (see [The output JSON](#the-output-json) for the schema).
 
 The **external-ID secret value** is intentionally not printed in
 `outputs-json` stdout / on-disk files (only its ARN, under
-`phase5.external_id_secret_arn`). Preferred hand-off: Pass B
-`outputs-json --frontdoor-upload` (0.2.44+) injects
-`phase5.external_id_value` into the HTTPS POST body only; Frontdoor
-holds it briefly, ops Mirrors to CI Secrets Manager, then purges the
-temporary copy. If upload fails (no internet), hand over the JSON file
-**and** the External ID securely — or use the no-SSO browser form at
+`phase5.external_id_secret_arn`). Preferred hand-off: Pass A / Pass B
+`apply` auto-uploads to Frontdoor (0.2.47+); Pass B injects
+`phase5.external_id_value` into the HTTPS POST body only. Retry with
+`frontdoor-upload` (or `outputs-json --frontdoor-upload`) after a
+soft-fail. Frontdoor holds the External ID briefly, ops Mirrors to CI
+Secrets Manager, then purges the temporary copy. If upload fails (no
+internet), hand over the JSON file **and** the External ID securely —
+or use the no-SSO browser form at
 `https://axelspire.com/dashboard/bootstrap-upload.html`. To read
 the secret manually:
 

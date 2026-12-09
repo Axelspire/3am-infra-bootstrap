@@ -44,12 +44,20 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.46"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.46 (current)")
+  grep -q 'BOOTSTRAP_VERSION="0.2.47"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.47 (current)")
   grep -q 'frontdoor_inject_external_id_for_upload' "${path}" \
     || errors+=("${f}: expected External ID inject into Frontdoor upload body")
   grep -q '_FRONDOOR_EID_FOR_UPLOAD' "${path}" \
     || errors+=("${f}: expected External ID cache for Frontdoor upload inject")
+  grep -q 'frontdoor_upload_current_outputs' "${path}" \
+    || errors+=("${f}: expected shared Frontdoor upload helper")
+  grep -q 'do_frontdoor_upload' "${path}" \
+    || errors+=("${f}: expected frontdoor-upload command")
+  grep -q -- '--no-frontdoor-upload' "${path}" \
+    || errors+=("${f}: expected --no-frontdoor-upload flag")
+  grep -q 'APPLY_AUTO_FRONDOOR_UPLOAD' "${path}" \
+    || errors+=("${f}: expected apply auto Frontdoor upload")
 done
 
 # Multi-account: External ID must be read under workload creds BEFORE restore_mgmt_creds.
