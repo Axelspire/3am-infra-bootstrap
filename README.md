@@ -433,16 +433,16 @@ needs (see [The output JSON](#the-output-json) for the schema).
 The **external-ID secret value** is intentionally not printed in
 `outputs-json` stdout / on-disk files (only its ARN, under
 `phase5.external_id_secret_arn`). Preferred hand-off: Pass A / Pass B
-`apply` auto-uploads to Frontdoor (0.2.48+); Pass B injects
+`apply` auto-uploads to Frontdoor (0.2.49+); Pass B injects
 `phase5.external_id_value` into the HTTPS POST body only. Retry with
 `frontdoor-upload` (or `outputs-json --frontdoor-upload`) after a
 soft-fail. Frontdoor holds the External ID briefly, ops Mirrors to CI
 Secrets Manager, then purges the temporary copy. If upload fails (no
-internet), run `handoff-paste` (prints marked OUTPUTS-JSON and, for
-Pass B, EXTERNAL-ID blocks — do not `cat` the file) and paste into the
-no-SSO browser form at
-`https://axelspire.com/dashboard/bootstrap-upload.html`. To read
-the secret manually:
+internet), run `handoff-paste` (reads on-disk outputs JSON — no
+`--aws-account-id`; prints marked blocks) and paste the **whole**
+output into the no-SSO form at
+`https://axelspire.com/dashboard/bootstrap-upload.html` (account id
+comes from the JSON). To read the secret manually:
 
 ```sh
 # Single-account: read directly from the current account.

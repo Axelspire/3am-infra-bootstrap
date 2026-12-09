@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.48"
+BOOTSTRAP_VERSION="0.2.49"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -537,7 +537,8 @@ Examples:
   ./customer-org-setup.sh frontdoor-upload --aws-account-id 415571557053
 
   # Soft-fail fallback: print marked blocks to paste into bootstrap-upload.html
-  ./customer-org-setup.sh handoff-paste --aws-account-id 415571557053
+  # (reads $HOME/3am-org-setup-outputs.json — no --aws-account-id)
+  ./customer-org-setup.sh handoff-paste
 
   # CI ingestion later (pin account id — do not rely on --account-name alone)
   ./customer-org-setup.sh outputs-json --aws-account-id 415571557053 > org-setup.json
@@ -2397,18 +2398,43 @@ do_frontdoor_upload () {
 }
 
 # Print marked copy/paste blocks for the public bootstrap-upload form.
-# ARN-only JSON on disk/stdout elsewhere; External ID is a separate Pass B block.
+# KISS: read the on-disk apply outputs (account_id is already in the JSON).
+# No --aws-account-id required. Optionally assume into the child to fetch External ID.
 do_handoff_paste () {
-  local json eid=""
-  resolve_outputs
-  if [ -z "${PLATFORM_ADMIN_USER}" ] || [ -z "${BREAKGLASS_USER}" ]; then
-    die "handoff-paste: platform_admin_user / breakglass_user empty (Pass A used --skip-bootstrap before 0.2.32, or SSM missing). Re-run with --platform-admin-user / --breakglass-user / --account-email, or re-apply Pass A with script >= 0.2.32."
+  local path json eid="" account_id="" role="" region=""
+  if declare -F frontdoor_default_outputs_path >/dev/null 2>&1; then
+    path="$(frontdoor_default_outputs_path)"
+  else
+    path="${LOG_DIR}/3am-org-setup-outputs.json"
   fi
-  if [ -z "${ACCOUNT_EMAIL}" ]; then
-    die "handoff-paste: multi-account requires --account-email (or SSM /3am/bootstrap/account-email)"
+  [ -f "${path}" ] || die "handoff-paste: missing ${path} — run apply first (writes this file)"
+  json="$(cat "${path}")"
+  command -v jq >/dev/null 2>&1 || die "handoff-paste requires jq"
+  jq -e . >/dev/null 2>&1 <<<"${json}" || die "handoff-paste: ${path} is not valid JSON"
+  account_id="$(jq -r '.account_id // empty' <<<"${json}")"
+  role="$(jq -r '.phase5.deployment_role_arn // empty' <<<"${json}")"
+  region="$(jq -r '.region // .deployment_region // empty' <<<"${json}")"
+
+  # Pass B: best-effort External ID from workload Secrets Manager (account from JSON).
+  if [ -n "${role}" ] && [ "${role}" != "null" ] && [[ "${account_id}" =~ ^[0-9]{12}$ ]]; then
+    eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
+    if [ -z "${eid}" ] && declare -F assume_workload_creds >/dev/null 2>&1; then
+      if [ -n "${region}" ] && [ "${region}" != "null" ]; then
+        export AWS_REGION="${region}"
+      fi
+      if assume_workload_creds "${account_id}" "${ORG_ACCESS_ROLE_NAME}" 2>/dev/null; then
+        EXTERNAL_ID_SECRET_ARN="$(aws secretsmanager describe-secret \
+          --secret-id "${EXTERNAL_ID_SECRET_NAME}" \
+          --query 'ARN' --output text 2>/dev/null || true)"
+        [ "${EXTERNAL_ID_SECRET_ARN}" = "None" ] && EXTERNAL_ID_SECRET_ARN=""
+        if [ -n "${EXTERNAL_ID_SECRET_ARN}" ] && declare -F phase5_read_external_id_value >/dev/null 2>&1; then
+          eid="$(phase5_read_external_id_value 2>/dev/null || true)"
+        fi
+        restore_mgmt_creds 2>/dev/null || true
+      fi
+    fi
   fi
-  json="$(print_outputs_json)"
-  eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
+
   if declare -F frontdoor_print_handoff_paste_blocks >/dev/null 2>&1; then
     frontdoor_print_handoff_paste_blocks "${json}" "${eid}"
   else
