@@ -438,7 +438,7 @@ The **external-ID secret value** is intentionally not printed in
 holds it briefly, ops Mirrors to CI Secrets Manager, then purges the
 temporary copy. If upload fails (no internet), hand over the JSON file
 **and** the External ID securely — or use the no-SSO browser form at
-`https://axelspire.com/dashboard/admin/bootstrap-upload.html`. To read
+`https://axelspire.com/dashboard/bootstrap-upload.html`. To read
 the secret manually:
 
 ```sh

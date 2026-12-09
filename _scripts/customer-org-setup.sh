@@ -14,7 +14,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.45"
+BOOTSTRAP_VERSION="0.2.46"
 BOOTSTRAP_VARIANT="multi-account"
 SCRIPT_LAST_UPDATED="2026-12-08"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
@@ -56,7 +56,7 @@ elif command -v curl >/dev/null 2>&1; then
 fi
 unset _bootstrap_dns_dir _bootstrap_dns_inc
 
-# Optional Pass A / Pass B outputs-json upload to Frontdoor (--frontdoor-upload).
+# Pass A / Pass B Frontdoor upload (apply auto; frontdoor-upload / --frontdoor-upload).
 _bootstrap_fd_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "${_bootstrap_fd_dir}/bootstrap-frontdoor-upload.inc.sh" ]]; then
   # shellcheck source=bootstrap-frontdoor-upload.inc.sh
@@ -237,6 +237,10 @@ FROM_HANDOFF_TOKEN=""
 FROM_HANDOFF_PATH=""   # optional local path (tests / offline); customer uses token
 FRONDOOR_UPLOAD=false
 FRONDOOR_UPLOAD_URL=""
+# apply posts to Frontdoor by default; --no-frontdoor-upload disables.
+APPLY_AUTO_FRONDOOR_UPLOAD=true
+# Ephemeral: Pass B External ID read under workload creds for upload inject only.
+_FRONDOOR_EID_FOR_UPLOAD=""
 CLI_SET_CUSTOMER_NAME=false
 CLI_SET_CUSTOMER_ID=false
 CLI_SET_ACCOUNT_EMAIL=false
@@ -1961,9 +1965,17 @@ phase5_get_or_create_external_id_secret () {
 }
 
 phase5_read_external_id_value () {
-  aws secretsmanager get-secret-value \
-    --secret-id "${EXTERNAL_ID_SECRET_ARN}" \
-    --query 'SecretString' --output text
+  # Prefer deployment region (secret lives with Phase 5 resources).
+  if [ -n "${DEPLOYMENT_REGION}" ] && [ "${DEPLOYMENT_REGION}" != "<unset>" ]; then
+    aws secretsmanager get-secret-value \
+      --secret-id "${EXTERNAL_ID_SECRET_ARN}" \
+      --region "${DEPLOYMENT_REGION}" \
+      --query 'SecretString' --output text
+  else
+    aws secretsmanager get-secret-value \
+      --secret-id "${EXTERNAL_ID_SECRET_ARN}" \
+      --query 'SecretString' --output text
+  fi
 }
 
 phase5_get_or_create_state_bucket () {
@@ -2554,6 +2566,15 @@ resolve_outputs () {
       if [ -z "${ACCOUNT_EMAIL}" ]; then
         ACCOUNT_EMAIL="$(_ssm_get /3am/bootstrap/account-email)"
       fi
+      # Read External ID while still in the workload account. resolve_outputs
+      # restores mgmt creds next; do_outputs_json / frontdoor-upload must not
+      # call Secrets Manager from the management account (AccessDenied).
+      _FRONDOOR_EID_FOR_UPLOAD=""
+      if [ -n "${EXTERNAL_ID_SECRET_ARN}" ] \
+           && [ -n "${DEPLOYMENT_ROLE_ARN}" ] \
+           && [ "${DEPLOYMENT_ROLE_ARN}" != "None" ]; then
+        _FRONDOOR_EID_FOR_UPLOAD="$(phase5_read_external_id_value 2>/dev/null || true)"
+      fi
       restore_mgmt_creds
     fi
   fi
@@ -2788,14 +2809,23 @@ do_outputs_json () {
     printf '%s\n' "${json}"
     upload_json="${json}"
     # Pass B: inject External ID into the HTTPS POST body only (most secure path).
-    if [ -n "${DEPLOYMENT_ROLE_ARN}" ] && [ -n "${EXTERNAL_ID_SECRET_ARN}" ]; then
-      if declare -F phase5_read_external_id_value >/dev/null 2>&1; then
-        eid="$(phase5_read_external_id_value 2>/dev/null || true)"
+    # Prefer value cached under workload creds in resolve_outputs (mgmt cannot read it).
+    if [ -n "${DEPLOYMENT_ROLE_ARN}" ] && [ "${DEPLOYMENT_ROLE_ARN}" != "None" ]; then
+      eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
+      _FRONDOOR_EID_FOR_UPLOAD=""
+      if [ -z "${eid}" ] && [ -n "${EXTERNAL_ID_SECRET_ARN}" ]; then
+        if declare -F phase5_read_external_id_value >/dev/null 2>&1; then
+          eid="$(phase5_read_external_id_value 2>/dev/null || true)"
+        fi
       fi
       if [ -n "${eid}" ] && declare -F frontdoor_inject_external_id_for_upload >/dev/null 2>&1; then
         upload_json="$(frontdoor_inject_external_id_for_upload "${json}" "${eid}")"
-      elif [ -n "${DEPLOYMENT_ROLE_ARN}" ]; then
-        echo "WARN: Pass B External ID not injected into Frontdoor upload (secret read failed). Ops can Mirror via OOB paste." >&2
+      else
+        local form_url="${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL:-${FRONDOOR_BOOTSTRAP_UPLOAD_FORM_URL_DEFAULT:-https://axelspire.com/dashboard/bootstrap-upload.html}}"
+        echo "WARN: Pass B JSON will upload without the External ID (secret read failed)." >&2
+        echo "WARN: Unlock needs the External ID — open ${form_url}" >&2
+        echo "WARN: and paste the same outputs-json PLUS the External ID from workload" >&2
+        echo "WARN: Secrets Manager (/3am/license/external-id), or send it to AxelSpire securely." >&2
       fi
     fi
     if declare -F maybe_upload_pass_a_outputs_to_frontdoor >/dev/null 2>&1; then
