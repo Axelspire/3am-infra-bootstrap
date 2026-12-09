@@ -77,8 +77,8 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="0.2.53"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 0.2.53 (current)")
+  grep -q 'BOOTSTRAP_VERSION="1.0.0"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 1.0.0 (current)")
   grep -q 'frontdoor_account_id_from_outputs_file' "${path}" \
     || errors+=("${f}: frontdoor-upload should seed account_id from on-disk outputs JSON")
   grep -q 'frontdoor_default_outputs_path\|3am-org-setup-outputs.json\|3am-single-account-setup-outputs.json' "${path}" \

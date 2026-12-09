@@ -23,7 +23,7 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="0.2.53"
+BOOTSTRAP_VERSION="1.0.0"
 BOOTSTRAP_VARIANT="single-account"
 SCRIPT_LAST_UPDATED="2026-12-09"
 BOOTSTRAP_SCRIPT_NAME="single-account-setup.sh"
