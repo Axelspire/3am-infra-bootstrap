@@ -14,9 +14,9 @@
 
 set -Eeuo pipefail
 
-BOOTSTRAP_VERSION="1.0.0"
+BOOTSTRAP_VERSION="1.0.1"
 BOOTSTRAP_VARIANT="multi-account"
-SCRIPT_LAST_UPDATED="2026-12-09"
+SCRIPT_LAST_UPDATED="2026-12-11"
 BOOTSTRAP_SCRIPT_NAME="customer-org-setup.sh"
 BOOTSTRAP_REPO="${BOOTSTRAP_REPO:-Axelspire/3am-infra-bootstrap}"
 BOOTSTRAP_GIT_REF="${BOOTSTRAP_GIT_REF:-main}"
@@ -2475,39 +2475,41 @@ do_handoff_paste () {
   printf '%s\n' "${json}"
   echo "===== END OUTPUTS-JSON ====="
 
-  if [ "${pass_label}" != "Pass B" ]; then
-    return 0
-  fi
-
-  eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
-  if [ -z "${eid}" ] && [[ "${account_id}" =~ ^[0-9]{12}$ ]]; then
-    if [ -n "${region}" ] && [ "${region}" != "null" ]; then
-      export AWS_REGION="${region}"
-      DEPLOYMENT_REGION="${region}"
-    fi
-    if _handoff_paste_soft_assume "${account_id}" "${ORG_ACCESS_ROLE_NAME}"; then
-      EXTERNAL_ID_SECRET_ARN="$(aws secretsmanager describe-secret \
-        --secret-id "${EXTERNAL_ID_SECRET_NAME}" \
-        --query 'ARN' --output text 2>/dev/null || true)"
-      [ "${EXTERNAL_ID_SECRET_ARN}" = "None" ] && EXTERNAL_ID_SECRET_ARN=""
-      if [ -n "${EXTERNAL_ID_SECRET_ARN}" ] && declare -F phase5_read_external_id_value >/dev/null 2>&1; then
-        eid="$(phase5_read_external_id_value 2>/dev/null || true)"
+  if [ "${pass_label}" = "Pass B" ]; then
+    eid="${_FRONDOOR_EID_FOR_UPLOAD:-}"
+    if [ -z "${eid}" ] && [[ "${account_id}" =~ ^[0-9]{12}$ ]]; then
+      if [ -n "${region}" ] && [ "${region}" != "null" ]; then
+        export AWS_REGION="${region}"
+        DEPLOYMENT_REGION="${region}"
       fi
-      # Quiet: restore_mgmt_creds logs to stdout; must not sit between paste markers.
-      restore_mgmt_creds >/dev/null 2>&1 || true
+      if _handoff_paste_soft_assume "${account_id}" "${ORG_ACCESS_ROLE_NAME}"; then
+        EXTERNAL_ID_SECRET_ARN="$(aws secretsmanager describe-secret \
+          --secret-id "${EXTERNAL_ID_SECRET_NAME}" \
+          --query 'ARN' --output text 2>/dev/null || true)"
+        [ "${EXTERNAL_ID_SECRET_ARN}" = "None" ] && EXTERNAL_ID_SECRET_ARN=""
+        if [ -n "${EXTERNAL_ID_SECRET_ARN}" ] && declare -F phase5_read_external_id_value >/dev/null 2>&1; then
+          eid="$(phase5_read_external_id_value 2>/dev/null || true)"
+        fi
+        # Quiet: restore_mgmt_creds logs to stdout; must not sit between paste markers.
+        restore_mgmt_creds >/dev/null 2>&1 || true
+      fi
     fi
+
+    echo ""
+    echo "===== BEGIN EXTERNAL-ID (included automatically when you paste the whole output) ====="
+    if [ -n "${eid}" ]; then
+      printf '%s\n' "${eid}"
+    else
+      echo "# ERROR: External ID unavailable in this session."
+      echo "# Read it in the workload account:"
+      echo "#   aws secretsmanager get-secret-value --secret-id /3am/license/external-id --query SecretString --output text"
+    fi
+    echo "===== END EXTERNAL-ID ====="
   fi
 
-  echo ""
-  echo "===== BEGIN EXTERNAL-ID (included automatically when you paste the whole output) ====="
-  if [ -n "${eid}" ]; then
-    printf '%s\n' "${eid}"
-  else
-    echo "# ERROR: External ID unavailable in this session."
-    echo "# Read it in the workload account:"
-    echo "#   aws secretsmanager get-secret-value --secret-id /3am/license/external-id --query SecretString --output text"
+  if declare -F frontdoor_print_handoff_form_hint >/dev/null 2>&1; then
+    frontdoor_print_handoff_form_hint "${pass_label}"
   fi
-  echo "===== END EXTERNAL-ID ====="
 }
 
 # Persist Pass A identity into the child account SSM so outputs-json /

@@ -62,6 +62,15 @@ printf '%s\n' "${pass_a_paste}" | grep -q 'END OUTPUTS-JSON' \
 if printf '%s\n' "${pass_a_paste}" | grep -q 'EXTERNAL-ID'; then
   errors+=("Pass A handoff-paste must not print EXTERNAL-ID block")
 fi
+printf '%s\n' "${pass_a_paste}" | grep -q 'Open https://axelspire.com/dashboard/bootstrap-upload.html and paste this entire output into the form (include the ===== BEGIN/END ===== lines).' \
+  || errors+=("Pass A handoff-paste missing form hint after markers")
+PASS_A_PASTE="${pass_a_paste}" python3 - <<'PY' || errors+=("Pass A form hint must follow END OUTPUTS-JSON with two blank lines")
+import os
+text = os.environ["PASS_A_PASTE"]
+needle = "===== END OUTPUTS-JSON =====\n\n\nOpen https://axelspire.com/dashboard/bootstrap-upload.html"
+if needle not in text:
+    raise SystemExit(1)
+PY
 pass_b_paste="$(frontdoor_print_handoff_paste_blocks "${pass_b_json}" 'secret-external-id-value')"
 printf '%s\n' "${pass_b_paste}" | grep -q 'BEGIN EXTERNAL-ID' \
   || errors+=("Pass B handoff-paste missing EXTERNAL-ID begin marker")
@@ -70,6 +79,15 @@ printf '%s\n' "${pass_b_paste}" | grep -q 'secret-external-id-value' \
 if printf '%s\n' "${pass_b_paste}" | grep -q 'external_id_value'; then
   errors+=("handoff-paste JSON block must stay ARN-only (no external_id_value)")
 fi
+printf '%s\n' "${pass_b_paste}" | grep -q 'Open https://axelspire.com/dashboard/bootstrap-upload.html and paste this entire output into the form (OUTPUTS-JSON and EXTERNAL-ID blocks, including the ===== BEGIN/END ===== lines).' \
+  || errors+=("Pass B handoff-paste missing form hint after markers")
+PASS_B_PASTE="${pass_b_paste}" python3 - <<'PY' || errors+=("Pass B form hint must follow END EXTERNAL-ID with two blank lines")
+import os
+text = os.environ["PASS_B_PASTE"]
+needle = "===== END EXTERNAL-ID =====\n\n\nOpen https://axelspire.com/dashboard/bootstrap-upload.html"
+if needle not in text:
+    raise SystemExit(1)
+PY
 
 for f in customer-org-setup.sh single-account-setup.sh; do
   path="${REPO_ROOT}/_scripts/${f}"
@@ -77,12 +95,14 @@ for f in customer-org-setup.sh single-account-setup.sh; do
     || errors+=("${f}: does not source frontdoor upload include")
   grep -q -- '--frontdoor-upload' "${path}" \
     || errors+=("${f}: missing --frontdoor-upload flag")
-  grep -q 'BOOTSTRAP_VERSION="1.0.0"' "${path}" \
-    || errors+=("${f}: expected BOOTSTRAP_VERSION 1.0.0 (current)")
+  grep -q 'BOOTSTRAP_VERSION="1.0.1"' "${path}" \
+    || errors+=("${f}: expected BOOTSTRAP_VERSION 1.0.1 (current)")
   grep -q 'frontdoor_account_id_from_outputs_file' "${path}" \
     || errors+=("${f}: frontdoor-upload should seed account_id from on-disk outputs JSON")
   grep -q 'frontdoor_default_outputs_path\|3am-org-setup-outputs.json\|3am-single-account-setup-outputs.json' "${path}" \
     || errors+=("${f}: handoff-paste should read on-disk outputs JSON")
+  grep -q 'frontdoor_print_handoff_form_hint' "${path}" \
+    || errors+=("${f}: handoff-paste must print form URI hint at end")
   if [ "${f}" = "customer-org-setup.sh" ]; then
     grep -q '_handoff_paste_soft_assume' "${path}" \
       || errors+=("${f}: handoff-paste must soft-assume (never die via assume_workload_creds)")
@@ -143,6 +163,8 @@ grep -q 'BEGIN EXTERNAL-ID' "${INC}" \
   || errors+=("include must define EXTERNAL-ID paste markers")
 grep -q 'bootstrap-upload.html' "${INC}" \
   || errors+=("soft-fail must point at bootstrap-upload.html form")
+grep -q 'frontdoor_print_handoff_form_hint' "${INC}" \
+  || errors+=("include must define form URI hint after paste markers")
 if grep -qE 'cat \$HOME/3am-org-setup-outputs\.json' "${INC}"; then
   errors+=("include must not tell customers to cat \$HOME/3am-org-setup-outputs.json")
 fi
